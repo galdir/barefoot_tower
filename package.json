@@ -9,6 +9,7 @@
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "test:dist": "node --test tests/dist.test.mjs",
     "test:watch": "vitest"
   },
   "dependencies": {
