@@ -1,0 +1,58 @@
+export const DEFAULT_SIM_PARAMS = {
+  /** Fixed simulation frequency (Hz) */
+  fixedHz: 60,
+  /** Fixed step duration (s) */
+  fixedDt: 1 / 60,
+  /** Clamp normal frame delta to prevent spiral of death (s) */
+  maxFrameDt: 0.1,
+  /** Delta above this threshold is treated as suspension/resume and resets clock (s) */
+  suspensionThresholdSec: 0.25,
+
+  /** Canonical horizontal visible extent (1 "Largura de tela") */
+  screenWidth: 1,
+  /** Corridor length in screen widths (same scale as a standard building floor) */
+  corridorWidth: 4,
+  /** Vertical extent of one floor in screen-width units (3 floors visible vertically) */
+  floorHeight: 0.42,
+  /** Number of visible floors in the vertical framing */
+  visibleFloors: 3,
+
+  /** John collider dimensions in screen-width units */
+  johnWidth: 0.065,
+  johnHeight: 0.16,
+
+  /** Walk speed: crosses 1 screen width in 2.0 s => 0.5 screen widths / s */
+  walkCrossTimeSec: 2,
+  maxWalkSpeed: 0.5,
+
+  /** Jump parameters: 0.6 s total duration, feet apex at 1.2 * johnHeight */
+  jumpDurationSec: 0.6,
+  jumpHeightInJohnHeights: 1.2,
+
+  /** Camera lookahead smoothing */
+  cameraLookAheadDistance: 0.16,
+  cameraSmoothRateX: 6,
+  cameraLookAheadSmoothRate: 4.5,
+
+  /** Spawn X position in screen-width units */
+  spawnX: 0.35,
+
+  /** Obstacle sizes (both comfortably jumpable with a single jump) */
+  deskWidth: 0.22,
+  deskHeight: 0.095,
+  crateWidth: 0.11,
+  crateHeight: 0.13,
+} as const;
+
+export type SimParams = {
+  readonly [K in keyof typeof DEFAULT_SIM_PARAMS]: number;
+};
+
+/** Derived jump kinematics for a symmetric parabolic arc. */
+export function deriveJumpKinematics(params: SimParams) {
+  const apexHeight = params.jumpHeightInJohnHeights * params.johnHeight;
+  const halfDuration = params.jumpDurationSec / 2;
+  const gravity = (2 * apexHeight) / (halfDuration * halfDuration);
+  const initialVelocity = gravity * halfDuration;
+  return { apexHeight, halfDuration, gravity, initialVelocity };
+}

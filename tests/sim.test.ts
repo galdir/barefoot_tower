@@ -1,0 +1,231 @@
+import { describe, expect, it } from 'vitest';
+import {
+  DEFAULT_SIM_PARAMS,
+  NEUTRAL_INPUT,
+  createFixedClock,
+  createSimulation,
+  replaySimulation,
+  stepFixedClock,
+  stepSimulation,
+  resetClockBaseline,
+  type PlayerInput,
+} from '../src/sim/index.js';
+
+describe('Primeiro corredor jogável — simulação', () => {
+  it('percorre uma largura de tela em 2 s na velocidade máxima', () => {
+    const state = createSimulation(42, {
+      ...DEFAULT_SIM_PARAMS,
+      corridorWidth: 6,
+      obstacles: [],
+    });
+    const startX = state.john.x;
+    const ticksForTwoSeconds = Math.round(DEFAULT_SIM_PARAMS.fixedHz * 2);
+
+    for (let i = 0; i < ticksForTwoSeconds; i += 1) {
+      stepSimulation(state, { moveX: 1, jump: false }, DEFAULT_SIM_PARAMS);
+    }
+
+    expect(state.time).toBeCloseTo(2, 6);
+    expect(state.john.x - startX).toBeCloseTo(DEFAULT_SIM_PARAMS.screenWidth, 4);
+  });
+
+  it('respeita movimento analógico proporcional e limites do corredor', () => {
+    const state = createSimulation(7);
+    const startX = state.john.x;
+    const ticks = 60; // 1 s
+
+    for (let i = 0; i < ticks; i += 1) {
+      stepSimulation(state, { moveX: 0.5, jump: false }, DEFAULT_SIM_PARAMS);
+    }
+    expect(state.john.x - startX).toBeCloseTo(DEFAULT_SIM_PARAMS.screenWidth * 0.25, 4);
+
+    // Push past left wall
+    for (let i = 0; i < 240; i += 1) {
+      stepSimulation(state, { moveX: -1, jump: false }, DEFAULT_SIM_PARAMS);
+    }
+    expect(state.john.x).toBeGreaterThanOrEqual(DEFAULT_SIM_PARAMS.johnWidth / 2 - 1e-6);
+
+    // Push past right wall
+    for (let i = 0; i < 800; i += 1) {
+      stepSimulation(state, { moveX: 1, jump: false }, DEFAULT_SIM_PARAMS);
+    }
+    expect(state.john.x).toBeLessThanOrEqual(
+      DEFAULT_SIM_PARAMS.corridorWidth - DEFAULT_SIM_PARAMS.johnWidth / 2 + 1e-6,
+    );
+  });
+
+  it('salta parado em 0,6 s com altura dos pés de 1,2 altura do John e sem salto duplo', () => {
+    const state = createSimulation(1, { ...DEFAULT_SIM_PARAMS, obstacles: [] });
+    const startX = state.john.x;
+    let maxHeight = 0;
+    let landedTick: number | null = null;
+
+    // Trigger jump on tick 1
+    stepSimulation(state, { moveX: 0, jump: true }, DEFAULT_SIM_PARAMS);
+    maxHeight = Math.max(maxHeight, state.john.y);
+
+    // Release and press jump again mid-air to verify no double jump
+    for (let tick = 2; tick <= 50; tick += 1) {
+      const tryDoubleJump = tick === 15;
+      stepSimulation(state, { moveX: 0, jump: tryDoubleJump }, DEFAULT_SIM_PARAMS);
+      maxHeight = Math.max(maxHeight, state.john.y);
+      if (state.john.grounded && landedTick === null) {
+        landedTick = tick;
+      }
+    }
+
+    const expectedApex = DEFAULT_SIM_PARAMS.jumpHeightInJohnHeights * DEFAULT_SIM_PARAMS.johnHeight;
+    expect(maxHeight).toBeCloseTo(expectedApex, 3);
+    expect(landedTick).toBe(Math.round(DEFAULT_SIM_PARAMS.jumpDurationSec * DEFAULT_SIM_PARAMS.fixedHz));
+    expect(state.john.x).toBeCloseTo(startX, 6);
+    expect(state.john.y).toBe(0);
+  });
+
+  it('alcança 30% da tela no salto em velocidade máxima e permite ajuste no ar', () => {
+    const moving = createSimulation(1, { ...DEFAULT_SIM_PARAMS, obstacles: [] });
+    const startX = moving.john.x;
+    let landedTick: number | null = null;
+
+    for (let tick = 1; tick <= 40; tick += 1) {
+      stepSimulation(moving, { moveX: 1, jump: tick === 1 }, DEFAULT_SIM_PARAMS);
+      if (moving.john.grounded && landedTick === null) {
+        landedTick = tick;
+        break;
+      }
+    }
+
+    expect(landedTick).toBe(36);
+    expect(moving.john.x - startX).toBeCloseTo(DEFAULT_SIM_PARAMS.screenWidth * 0.3, 4);
+
+    // Standing jump then steering left in mid-air
+    const airControl = createSimulation(1, { ...DEFAULT_SIM_PARAMS, spawnX: 1, obstacles: [] });
+    stepSimulation(airControl, { moveX: 0, jump: true }, DEFAULT_SIM_PARAMS);
+    for (let i = 0; i < 18; i += 1) {
+      stepSimulation(airControl, { moveX: -1, jump: false }, DEFAULT_SIM_PARAMS);
+    }
+    expect(airControl.john.grounded).toBe(false);
+    expect(airControl.john.x).toBeLessThan(1);
+    expect(airControl.john.facing).toBe(-1);
+  });
+
+  it('bloqueia caminhada lateral em mesa e caixa, mas permite saltar em cima e atravessar', () => {
+    const state = createSimulation(123);
+    const firstObstacle = state.corridor.obstacles[0];
+    expect(firstObstacle).toBeDefined();
+
+    // Walk toward the first obstacle without jumping — John should stop at its left edge
+    for (let i = 0; i < 240; i += 1) {
+      stepSimulation(state, { moveX: 1, jump: false }, DEFAULT_SIM_PARAMS);
+    }
+    const maxAllowedX = firstObstacle.x - DEFAULT_SIM_PARAMS.johnWidth / 2;
+    expect(state.john.x).toBeCloseTo(maxAllowedX, 4);
+    expect(state.john.grounded).toBe(true);
+
+    // Jump forward onto the obstacle
+    for (let i = 0; i < 36; i += 1) {
+      stepSimulation(state, { moveX: 1, jump: i === 0 }, DEFAULT_SIM_PARAMS);
+    }
+    expect(state.john.x).toBeGreaterThan(firstObstacle.x);
+    expect(state.john.y).toBeCloseTo(firstObstacle.height, 3);
+    expect(state.john.grounded).toBe(true);
+    expect(state.john.standingOnId).toBe(firstObstacle.id);
+
+    // Walk off the obstacle and land back on the floor
+    for (let i = 0; i < 90; i += 1) {
+      stepSimulation(state, { moveX: 1, jump: false }, DEFAULT_SIM_PARAMS);
+    }
+    expect(state.john.y).toBe(0);
+    expect(state.john.standingOnId).toBe('floor');
+  });
+
+  it('antecipa o deslocamento na câmera com suavidade', () => {
+    const state = createSimulation(5, { ...DEFAULT_SIM_PARAMS, spawnX: 1.5, obstacles: [] });
+    const initialCamX = state.camera.x;
+    expect(initialCamX).toBeCloseTo(1.5, 4);
+
+    for (let i = 0; i < 60; i += 1) {
+      stepSimulation(state, { moveX: 1, jump: false }, DEFAULT_SIM_PARAMS);
+    }
+
+    expect(state.camera.x).toBeGreaterThan(state.john.x);
+    expect(state.camera.lookAhead).toBeGreaterThan(0);
+  });
+
+  it('produz o mesmo resultado sob diferentes frequências de desenho (30 Hz, 60 Hz, 120 Hz)', () => {
+    const runAtDisplayHz = (displayHz: number) => {
+      const sim = createSimulation(99);
+      const clock = createFixedClock(DEFAULT_SIM_PARAMS);
+      const frameMs = 1000 / displayHz;
+      let nowMs = 0;
+      stepFixedClock(clock, nowMs); // initialize baseline at t = 0
+
+      // Run 2.5 seconds of display frames with a deterministic move+jump schedule
+      const totalFrames = Math.round(displayHz * 2.5);
+      for (let f = 0; f < totalFrames; f += 1) {
+        nowMs += frameMs;
+        const steps = stepFixedClock(clock, nowMs);
+        for (let s = 0; s < steps; s += 1) {
+          const t = sim.tick / DEFAULT_SIM_PARAMS.fixedHz;
+          const input: PlayerInput = {
+            moveX: t < 1.8 ? 1 : -0.5,
+            jump: sim.tick === 35 || sim.tick === 95,
+          };
+          stepSimulation(sim, input, DEFAULT_SIM_PARAMS);
+        }
+      }
+      return sim;
+    };
+
+    const at30 = runAtDisplayHz(30);
+    const at60 = runAtDisplayHz(60);
+    const at120 = runAtDisplayHz(120);
+
+    expect(at30.tick).toBe(at60.tick);
+    expect(at120.tick).toBe(at60.tick);
+    expect(at30.john.x).toBeCloseTo(at60.john.x, 8);
+    expect(at120.john.x).toBeCloseTo(at60.john.x, 8);
+    expect(at30.john.y).toBeCloseTo(at60.john.y, 8);
+    expect(at120.john.y).toBeCloseTo(at60.john.y, 8);
+  });
+
+  it('não avança artificialmente após suspensão do navegador', () => {
+    const clock = createFixedClock(DEFAULT_SIM_PARAMS);
+    expect(stepFixedClock(clock, 1000)).toBe(0); // initializes baseline
+    expect(stepFixedClock(clock, 1000 + 1000 / 60)).toBe(1);
+
+    // Simulate 15 seconds of tab suspension
+    const stepsAfterResume = stepFixedClock(clock, 16000);
+    expect(stepsAfterResume).toBe(0);
+
+    // Next normal frame advances only 1 tick
+    expect(stepFixedClock(clock, 16000 + 1000 / 60)).toBe(1);
+
+    // Explicit reset on visibilitychange also clears accumulator
+    resetClockBaseline(clock, 20000);
+    expect(stepFixedClock(clock, 20000 + 1000 / 60)).toBe(1);
+  });
+
+  it('reproduz exatamente os mesmos estados a partir da mesma semente e comandos', () => {
+    const inputs: PlayerInput[] = [];
+    for (let i = 0; i < 180; i += 1) {
+      inputs.push({
+        moveX: i < 90 ? 1 : i < 130 ? -0.4 : 0.8,
+        jump: i === 20 || i === 70 || i === 140,
+      });
+    }
+
+    const first = replaySimulation(2026, inputs, DEFAULT_SIM_PARAMS);
+    const second = replaySimulation(2026, inputs, DEFAULT_SIM_PARAMS);
+
+    expect(second.tick).toBe(first.tick);
+    expect(second.john).toEqual(first.john);
+    expect(second.camera).toEqual(first.camera);
+    expect(second.rngState).toBe(first.rngState);
+
+    // Neutral input keeps John standing idle
+    const idle = createSimulation(2026);
+    stepSimulation(idle, NEUTRAL_INPUT, DEFAULT_SIM_PARAMS);
+    expect(idle.john.vx).toBe(0);
+    expect(idle.john.grounded).toBe(true);
+  });
+});
