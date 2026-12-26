@@ -95,6 +95,7 @@ Um colete novo tem três pontos de durabilidade. Cada ponto absorve um ponto de 
 - Na sobrevivência e na corrida, todo John tem uma pistola permanente com munição infinita, sem recarga e com intervalo mínimo de 0,5 segundo entre tiros.
 - Uma única arma especial pode ocupar o lugar da pistola como arma ativa. Pegar outra especial equipa a nova e deixa a anterior no chão.
 - Cada granada de combate permite um arremesso. Granadas não se acumulam. Após o arremesso ou o esgotamento da metralhadora, a pistola volta a ser a arma ativa.
+- A única metralhadora começa com 30 balas em dez rajadas de três, sem penalidade de movimento. Quando o portador morre, a arma cai com a munição restante. Se esgotada durante a sobrevivência, reaparece com outro terrorista após 15 s.
 - As balas são visíveis e viajam com velocidade finita para permitir esquivas.
 
 ### Colisões (Q30–Q32)
@@ -355,7 +356,7 @@ Sem a intervenção de um vencedor, a explosão atinge o telhado, os reféns e o
 | Causa | Mensagem |
 |---|---|
 | Nenhum classificado | NINGUÉM CHEGOU AO TELHADO |
-| Todos os finalistas morreram | NENHUM HERÓI SOBREVIVEU |
+| Todos os finalistas foram eliminados, inclusive por desconexão | NENHUM HERÓI SOBREVIVEU |
 | Tempo esgotado | TARDE DEMAIS |
 
 Sem classificados às 4:00, a derrota começa imediatamente, sem apresentação nem contagem regressiva.
@@ -394,3 +395,78 @@ Celulares e computadores compartilham salas. Pular e mirar simultaneamente é pe
 - Ao perder o foco, interromper o movimento e cancelar a mira sem disparar. O personagem continua vulnerável. Silenciar o áudio local enquanto a página estiver oculta. Se a conexão cair, aplicar as regras de desconexão da fase atual.
 - Guardar localmente o último apelido, as opções de áudio, o tamanho dos controles e a preferência de tremor de câmera. Estatísticas competitivas não persistem após a sessão.
 - A primeira partida começa sem tutorial obrigatório. Dicas contextuais explicam como andar, atirar, interagir, coletar um cartão e saltar sobre o vidro. Cada dica desaparece quando o jogador usa a respectiva mecânica.
+
+## Rodada 14 — Arquitetura técnica multiplayer e hospedagem
+
+O jogo deve abrir em um endereço gratuito do GitHub Pages (`github.io`). O orçamento de hospedagem é zero. O MVP exige multiplayer real entre pessoas. Todos os Johns são humanos, inclusive quando há apenas um na sala. Os terroristas continuam sendo controlados pelo jogo.
+
+A entrada automática em salas públicas e os convites por link continuam no escopo. O cliente será publicado no GitHub Pages e o servidor autoritativo do MVP será hospedado no Render Free.
+
+O [plano gratuito do Render](https://render.com/docs/free) pode suspender o serviço após 15 minutos sem tráfego de entrada. A reativação pode levar cerca de um minuto. As [mensagens WebSocket enviadas pelo servidor](https://render.com/docs/websocket) consomem a franquia de transferência. A experiência de entrada deve levar em conta a espera e a possível indisponibilidade por esgotamento de cota.
+
+### Organização e autoridade (Q165–Q167)
+
+- TypeScript no cliente e no servidor. PixiJS para renderização, Vite para o frontend, Node.js para o backend, WebSockets para comunicação e npm para dependências.
+- Um único repositório reúne `client`, `server` e `shared`. O módulo compartilhado contém as regras comuns, a física, os tipos e as configurações.
+- O cliente captura os comandos e cuida da apresentação e da previsão local. O servidor valida os comandos e determina o movimento, as colisões, os projéteis, as ações dos terroristas, o dano, as mortes, os itens, o relógio, a classificação, a vitória e as estatísticas.
+
+### Simulação e rede (Q168–Q170)
+
+| Parâmetro inicial | Frequência |
+|---|---:|
+| Simulação oficial | 60 Hz |
+| Atualização do estado pela rede | 20 Hz |
+| Envio periódico de controles | 30 Hz |
+
+Validar as frequências em testes de carga. O cliente prevê o próprio movimento, reconcilia a previsão com as respostas do servidor e interpola o movimento dos demais personagens. O servidor processa disparos ao recebê-los, sem reconstrução histórica da partida no MVP.
+
+### Execução e protocolo (Q171–Q174)
+
+- Uma instância do Render Free na Virgínia, EUA, administra várias salas independentes. Validar latência a partir do Brasil e capacidade simultânea em testes.
+- O estado de cada sala reside em memória. Não há banco de dados no MVP. Reiniciar a instância encerra as partidas em andamento.
+- A comunicação usa WebSocket seguro com mensagens JSON tipadas e validadas.
+
+### Desenvolvimento (Q175–Q177)
+
+- Centralizar os parâmetros de balanceamento em arquivos de configuração.
+- Restringir as ferramentas de diagnóstico ao ambiente de desenvolvimento. Elas abrangem colisões, cones de percepção, FPS, latência real e simulada, relógio, pontos de nascimento, início direto na corrida, geração de equipamentos e reinício da rodada.
+- Usar representações gráficas provisórias e identificáveis durante a validação das mecânicas, antes da arte definitiva em pixel art.
+
+### Conexão, publicação e custos (Q178–Q182)
+
+- Solicitar conexão ao abrir a página, em paralelo à escolha do apelido. Enquanto aguarda a inicialização, mostrar “Preparando o prédio…” e “Conectando ao servidor”.
+- Em caso de indisponibilidade, informar o jogador e oferecer nova tentativa. Não preencher vagas humanas com bots.
+- Após aprovação dos testes na branch `main`, automatizar a publicação do frontend no GitHub Pages via GitHub Actions e a atualização do backend pela integração do Render.
+- Manter o servidor portátil, com suporte a Docker e sem dependência de recursos exclusivos do Render.
+- Não exigir planos pagos nem adicionar método de pagamento ao Render. Aceitar suspensão ao esgotar a franquia gratuita.
+
+## Rodada 15 — Casos extremos
+
+### Convites e inatividade (Q183–Q186)
+
+- O limite de três minutos vale para seleção automática. Com vaga, o convidado pode disputar cartões até o fim da sobrevivência. A partir de 4:00, entra como espectador sem granada até a rodada seguinte.
+- Se a sala estiver cheia, oferecer espera por uma vaga fora da partida ou entrada automática em outra sala. Se a sala tiver sido encerrada, informar o ocorrido e oferecer entrada automática em outra.
+- Na sobrevivência, avisar após 60 s sem comandos e remover da sala após 90 s. Não contar tempo como espectador nem em sequências automáticas.
+
+### Reconexão e eliminação (Q187–Q189)
+
+- Se o John morrer desconectado, os itens caem na morte. O prazo de três segundos para renascer conta desde a morte, mas o retorno ao jogo exige reconexão dentro dos cinco segundos contados desde a queda da conexão.
+- O prazo de reconexão de cinco segundos também vale na apresentação da final. Ao expirar, o finalista perde a vaga sem substituição. Assim que não restar nenhum finalista, ocorre derrota coletiva, mesmo antes da largada.
+- Depois de uma desconexão definitiva, o retorno é uma nova entrada sujeita às regras da fase atual, sem recuperar itens, cartão ou estatísticas.
+
+### População e quedas de itens (Q190–Q192)
+
+- Recalcular a necessidade de reposição a cada mudança de população. Contar os humanos aguardando renascimento. Cancelar reposições pendentes que excederiam a meta de 20 personagens.
+- Se a queda de um item o deixar inacessível, reposicioná-lo no ponto acessível mais próximo.
+- Se o John desaparecer definitivamente em um elevador ou duto antes de chegar ao destino, deixar seus itens na entrada do transporte.
+
+### Eventos simultâneos e fim da fase (Q193–Q196)
+
+- Mortes simultâneas são válidas. Resolver as mortes antes das coletas. Personagens mortos não recolhem itens, mesmo quando estão sobre eles.
+- Balas e granadas continuam ativas após a morte de quem disparou ou lançou. Creditar eliminações póstumas no placar.
+- Um cartão no chão às 4:00 representa uma vaga vazia. Não redistribuir cartões.
+- A classificação e a vitória prevalecem sobre a persistência dos projéteis. Ao alcançar a escada, o vencedor cancela inclusive explosões de espectadores previstas para o mesmo instante.
+
+### Sala com um humano (Q197)
+
+Um único John disputa os cartões contra 19 terroristas. Se conseguir a vaga e continuar sozinho, corre contra o relógio em um único corredor, sem granadas de espectadores.

@@ -12,6 +12,10 @@ Espaço público em que até oito jogadores humanos compartilham um prédio e di
 
 Link para uma sala pública específica, compartilhado por alguém que já está nela.
 
+**Desconexão definitiva**
+
+Perda da participação na sala após o fim do prazo de reconexão. Um retorno posterior conta como nova entrada.
+
 **Rodada**
 
 Ciclo que começa com a sobrevivência e termina com o placar. Uma sala pode iniciar uma rodada com apenas um jogador.
@@ -146,4 +150,4 @@ Granada que um espectador lança na mesma posição de todos os corredores finai
 
 **Derrota coletiva**
 
-Encerramento da rodada sem vencedor porque ninguém se classificou, todos os finalistas morreram ou o tempo da corrida acabou.
+Encerramento da rodada sem vencedor porque ninguém se classificou, todos os finalistas foram eliminados por morte ou desconexão, ou o tempo da corrida acabou.
