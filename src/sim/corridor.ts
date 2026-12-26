@@ -10,6 +10,7 @@ export function buildDefaultCorridorObstacles(params: SimParams): Obstacle[] {
     {
       id: 'desk-1',
       kind: 'desk',
+      material: 'wood',
       x: 0.72,
       y: 0,
       width: params.deskWidth,
@@ -18,6 +19,7 @@ export function buildDefaultCorridorObstacles(params: SimParams): Obstacle[] {
     {
       id: 'crate-1',
       kind: 'crate',
+      material: 'wood',
       x: 1.28,
       y: 0,
       width: params.crateWidth,
@@ -26,6 +28,7 @@ export function buildDefaultCorridorObstacles(params: SimParams): Obstacle[] {
     {
       id: 'desk-2',
       kind: 'desk',
+      material: 'wood',
       x: 1.92,
       y: 0,
       width: params.deskWidth,
@@ -33,7 +36,8 @@ export function buildDefaultCorridorObstacles(params: SimParams): Obstacle[] {
     },
     {
       id: 'crate-2',
-      kind: 'crate',
+      kind: 'metal_crate',
+      material: 'metal',
       x: 2.38,
       y: 0,
       width: params.crateWidth,
@@ -42,6 +46,7 @@ export function buildDefaultCorridorObstacles(params: SimParams): Obstacle[] {
     {
       id: 'crate-3',
       kind: 'crate',
+      material: 'wood',
       x: 2.95,
       y: 0,
       width: params.crateWidth,
@@ -50,6 +55,7 @@ export function buildDefaultCorridorObstacles(params: SimParams): Obstacle[] {
     {
       id: 'desk-3',
       kind: 'desk',
+      material: 'wood',
       x: 3.42,
       y: 0,
       width: params.deskWidth,

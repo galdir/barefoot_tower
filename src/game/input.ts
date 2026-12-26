@@ -5,6 +5,9 @@ export interface InputController {
   neutralize(): void;
   setJoystickValue(value: number): void;
   setJumpButton(pressed: boolean): void;
+  setAim(active: boolean, angle: number): void;
+  cancelAim(): void;
+  requestFire(angle?: number): void;
   dispose(): void;
 }
 
@@ -14,6 +17,10 @@ export function createInputController(): InputController {
   let keyJumpHeld = false;
   let joystickValue = 0;
   let touchJumpHeld = false;
+  let aimActive = false;
+  let aimAngle = 0;
+  let pendingCancel = false;
+  let pendingFire = false;
 
   const isTypingTarget = (target: EventTarget | null): boolean => {
     if (!(target instanceof HTMLElement)) return false;
@@ -66,6 +73,11 @@ export function createInputController(): InputController {
     keyJumpHeld = false;
     joystickValue = 0;
     touchJumpHeld = false;
+    if (aimActive) {
+      pendingCancel = true;
+    }
+    aimActive = false;
+    pendingFire = false;
   };
 
   const onVisibilityChange = () => {
@@ -83,9 +95,17 @@ export function createInputController(): InputController {
     readInput(): PlayerInput {
       const keyboardX = (rightHeld ? 1 : 0) - (leftHeld ? 1 : 0);
       const moveX = Math.abs(joystickValue) > 0.01 ? joystickValue : keyboardX;
+      const fire = pendingFire && !pendingCancel;
+      const aimCancel = pendingCancel;
+      pendingFire = false;
+      pendingCancel = false;
       return {
         moveX: Math.max(-1, Math.min(1, moveX)),
         jump: keyJumpHeld || touchJumpHeld,
+        aimActive,
+        aimAngle,
+        aimCancel,
+        fire,
       };
     },
     neutralize,
@@ -94,6 +114,28 @@ export function createInputController(): InputController {
     },
     setJumpButton(pressed: boolean) {
       touchJumpHeld = pressed;
+    },
+    setAim(active: boolean, angle: number) {
+      aimActive = active;
+      if (Number.isFinite(angle)) {
+        aimAngle = angle;
+      }
+      if (active) {
+        pendingCancel = false;
+      }
+    },
+    cancelAim() {
+      aimActive = false;
+      pendingFire = false;
+      pendingCancel = true;
+    },
+    requestFire(angle?: number) {
+      if (typeof angle === 'number' && Number.isFinite(angle)) {
+        aimAngle = angle;
+      }
+      aimActive = false;
+      pendingFire = true;
+      pendingCancel = false;
     },
     dispose() {
       window.removeEventListener('keydown', onKeyDown);

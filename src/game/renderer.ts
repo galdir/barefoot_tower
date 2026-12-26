@@ -1,9 +1,17 @@
 import { Application, Container, Graphics, Text, TextStyle } from 'pixi.js';
-import type { Obstacle, SimParams, SimState } from '../sim/index.js';
+import {
+  computePistolTrajectory,
+  getMuzzlePosition,
+  type Obstacle,
+  type SimEvent,
+  type SimParams,
+  type SimState,
+} from '../sim/index.js';
 
 export interface RendererHandle {
   readonly app: Application;
   render(state: SimState, params: SimParams, debug: DebugRenderInfo | null): void;
+  recordEvents(events: readonly SimEvent[], simTime: number): void;
   resize(cssWidth: number, cssHeight: number): void;
   destroy(): void;
 }
@@ -11,6 +19,15 @@ export interface RendererHandle {
 export interface DebugRenderInfo {
   readonly fps: number;
   readonly visible: boolean;
+}
+
+interface VisualSpark {
+  x: number;
+  y: number;
+  color: number;
+  radius: number;
+  expiresAt: number;
+  duration: number;
 }
 
 export async function createGameRenderer(
@@ -42,9 +59,35 @@ export async function createGameRenderer(
 
   const backdropGfx = new Graphics();
   const obstaclesGfx = new Graphics();
+  const predictionGfx = new Graphics();
   const johnGfx = new Graphics();
+  const bulletsGfx = new Graphics();
+  const fxGfx = new Graphics();
   const dimOverlayGfx = new Graphics();
-  worldLayer.addChild(backdropGfx, obstaclesGfx, johnGfx, dimOverlayGfx);
+  const respawnText = new Text({
+    text: '',
+    style: new TextStyle({
+      fontFamily: 'system-ui, sans-serif',
+      fontSize: 22,
+      fontWeight: '800',
+      fill: 0xffd166,
+      stroke: { color: 0x0b1020, width: 4 },
+    }),
+  });
+  respawnText.anchor.set(0.5, 1);
+  respawnText.visible = false;
+  worldLayer.addChild(
+    backdropGfx,
+    obstaclesGfx,
+    predictionGfx,
+    johnGfx,
+    bulletsGfx,
+    fxGfx,
+    dimOverlayGfx,
+    respawnText,
+  );
+
+  const sparks: VisualSpark[] = [];
 
   const debugGfx = import.meta.env.DEV ? new Graphics() : null;
   const debugText = import.meta.env.DEV
@@ -77,6 +120,57 @@ export async function createGameRenderer(
     app.renderer.resize(viewW, viewH);
   };
 
+  const recordEvents = (events: readonly SimEvent[], simTime: number) => {
+    for (const ev of events) {
+      if (ev.type === 'ricochet') {
+        sparks.push({
+          x: ev.x,
+          y: ev.y,
+          color: 0x7ce8ff,
+          radius: 0.022,
+          expiresAt: simTime + 0.18,
+          duration: 0.18,
+        });
+      } else if (ev.type === 'absorb') {
+        sparks.push({
+          x: ev.x,
+          y: ev.y,
+          color: 0xd9a066,
+          radius: 0.016,
+          expiresAt: simTime + 0.14,
+          duration: 0.14,
+        });
+      } else if (ev.type === 'hit') {
+        sparks.push({
+          x: ev.x,
+          y: ev.y,
+          color: ev.blockedByProtection ? 0x6ce5ff : 0xff4d5a,
+          radius: 0.032,
+          expiresAt: simTime + 0.24,
+          duration: 0.24,
+        });
+      } else if (ev.type === 'shot') {
+        sparks.push({
+          x: ev.x + Math.cos(ev.angle) * 0.035,
+          y: ev.y + Math.sin(ev.angle) * 0.035,
+          color: 0xffe89e,
+          radius: 0.018,
+          expiresAt: simTime + 0.08,
+          duration: 0.08,
+        });
+      } else if (ev.type === 'death') {
+        sparks.push({
+          x: ev.x,
+          y: ev.y + 0.07,
+          color: 0xff3b4e,
+          radius: 0.06,
+          expiresAt: simTime + 0.45,
+          duration: 0.45,
+        });
+      }
+    }
+  };
+
   const render = (state: SimState, activeParams: SimParams, debug: DebugRenderInfo | null) => {
     const ppu = viewW / activeParams.screenWidth;
     const floorH = activeParams.floorHeight;
@@ -89,7 +183,10 @@ export async function createGameRenderer(
 
     drawBackdrop(backdropGfx, dimOverlayGfx, state, activeParams, viewW, viewH, ppu, toScreenX);
     drawObstacles(obstaclesGfx, state.corridor.obstacles, ppu, toScreenX, toScreenY);
-    drawJohn(johnGfx, state, activeParams, ppu, toScreenX, toScreenY);
+    drawPrediction(predictionGfx, state, activeParams, ppu, toScreenX, toScreenY);
+    drawJohn(johnGfx, respawnText, state, activeParams, ppu, toScreenX, toScreenY);
+    drawBullets(bulletsGfx, state, ppu, toScreenX, toScreenY);
+    drawFx(fxGfx, sparks, state, viewW, viewH, ppu, toScreenX, toScreenY);
 
     if (import.meta.env.DEV && debug?.visible && debugGfx && debugText) {
       debugLayer.visible = true;
@@ -103,7 +200,7 @@ export async function createGameRenderer(
     app.destroy(true, { children: true });
   };
 
-  return { app, render, resize, destroy };
+  return { app, render, recordEvents, resize, destroy };
 }
 
 function drawBackdrop(
@@ -231,6 +328,25 @@ function drawObstacles(
       gfx.rect(sx + sw * 0.38, sy - monH - 2, monW, monH).fill(0x182133);
       gfx.rect(sx + sw * 0.38, sy - monH - 2, monW, monH).stroke({ color: 0x4b5c7d, width: 1 });
       gfx.rect(sx + sw * 0.48, sy - 2, sw * 0.04, 2).fill(0x4b5c7d);
+    } else if (obs.kind === 'metal_crate') {
+      // Reflective steel crate with rivets
+      gfx.rect(sx, sy, sw, sh).fill(0x52657d);
+      const border = Math.max(3, Math.min(sw, sh) * 0.12);
+      gfx.rect(sx, sy, sw, sh).stroke({ color: 0xaad6f5, width: 2 });
+      gfx.rect(sx + border, sy + border, sw - border * 2, sh - border * 2).fill(0x6b829e);
+      gfx.moveTo(sx + border, sy + border)
+        .lineTo(sx + sw - border, sy + sh - border)
+        .stroke({ color: 0x3b4a5e, width: 2 });
+      // Metallic highlight sheen
+      gfx.rect(sx + 3, sy + 3, sw - 6, 3).fill(0xd7efff);
+    } else if (obs.kind === 'closed_door') {
+      // Closed metallic elevator door
+      gfx.rect(sx, sy, sw, sh).fill(0x475569);
+      gfx.rect(sx, sy, sw, sh).stroke({ color: 0xaad6f5, width: 2 });
+      gfx.moveTo(sx + sw / 2, sy).lineTo(sx + sw / 2, sy + sh).stroke({
+        color: 0x1e293b,
+        width: 2,
+      });
     } else {
       // Wooden crate with cross-brace
       gfx.rect(sx, sy, sw, sh).fill(0x9a6b38);
@@ -247,8 +363,119 @@ function drawObstacles(
   }
 }
 
+function drawPrediction(
+  gfx: Graphics,
+  state: SimState,
+  params: SimParams,
+  ppu: number,
+  toScreenX: (x: number) => number,
+  toScreenY: (y: number) => number,
+) {
+  gfx.clear();
+  const { john, corridor } = state;
+  if (!john.alive || !john.aiming) return;
+
+  const muzzle = getMuzzlePosition(john, params);
+  const dx = Math.cos(john.aimAngle);
+  const dy = Math.sin(john.aimAngle);
+  const traj = computePistolTrajectory(muzzle.x, muzzle.y, dx, dy, corridor, params.bulletMaxRange);
+
+  const dashLen = 8;
+  const gapLen = 7;
+
+  for (let i = 0; i < traj.points.length - 1; i += 1) {
+    const p0 = traj.points[i];
+    const p1 = traj.points[i + 1];
+    const x0 = toScreenX(p0.x);
+    const y0 = toScreenY(p0.y);
+    const x1 = toScreenX(p1.x);
+    const y1 = toScreenY(p1.y);
+    const segLen = Math.hypot(x1 - x0, y1 - y0);
+    if (segLen < 1) continue;
+    const ux = (x1 - x0) / segLen;
+    const uy = (y1 - y0) / segLen;
+    const color = i === 0 ? 0xffd166 : 0x7ce8ff;
+    const alpha = i === 0 ? 0.85 : 0.72;
+
+    let dist = 0;
+    while (dist < segLen) {
+      const end = Math.min(segLen, dist + dashLen);
+      gfx
+        .moveTo(x0 + ux * dist, y0 + uy * dist)
+        .lineTo(x0 + ux * end, y0 + uy * end)
+        .stroke({ color, width: 2, alpha });
+      dist += dashLen + gapLen;
+    }
+  }
+
+  // Highlight bounce point on reflective surfaces
+  if (traj.reflection) {
+    const rx = toScreenX(traj.reflection.x);
+    const ry = toScreenY(traj.reflection.y);
+    gfx.circle(rx, ry, Math.max(3, 0.008 * ppu)).stroke({ color: 0x7ce8ff, width: 2, alpha: 0.9 });
+  }
+}
+
+function drawBullets(
+  gfx: Graphics,
+  state: SimState,
+  ppu: number,
+  toScreenX: (x: number) => number,
+  toScreenY: (y: number) => number,
+) {
+  gfx.clear();
+  for (const b of state.bullets) {
+    const bx = toScreenX(b.x);
+    const by = toScreenY(b.y);
+    const speed = Math.hypot(b.vx, b.vy) || 1;
+    const ux = b.vx / speed;
+    const uy = b.vy / speed;
+    const tailLen = Math.max(8, 0.032 * ppu);
+    const tx = bx - ux * tailLen;
+    const ty = by + uy * tailLen;
+    const color = b.hasReflected ? 0x7ce8ff : 0xffe07d;
+
+    gfx.moveTo(tx, ty).lineTo(bx, by).stroke({ color, width: 3, alpha: 0.75 });
+    gfx.circle(bx, by, Math.max(2.5, 0.0055 * ppu)).fill(0xffffff);
+    gfx.circle(bx, by, Math.max(3.5, 0.008 * ppu)).stroke({ color, width: 1.5, alpha: 0.9 });
+  }
+}
+
+function drawFx(
+  gfx: Graphics,
+  sparks: VisualSpark[],
+  state: SimState,
+  viewW: number,
+  viewH: number,
+  ppu: number,
+  toScreenX: (x: number) => number,
+  toScreenY: (y: number) => number,
+) {
+  gfx.clear();
+  const now = state.time;
+  let writeIdx = 0;
+  for (let i = 0; i < sparks.length; i += 1) {
+    const s = sparks[i];
+    if (s.expiresAt <= now) continue;
+    sparks[writeIdx++] = s;
+    const life = Math.max(0, Math.min(1, (s.expiresAt - now) / s.duration));
+    const sx = toScreenX(s.x);
+    const sy = toScreenY(s.y);
+    const r = s.radius * ppu * (1.2 - life * 0.5);
+    gfx.circle(sx, sy, r).fill({ color: s.color, alpha: life * 0.75 });
+  }
+  sparks.length = writeIdx;
+
+  // Brief red screen border flash when John takes damage
+  if (state.john.hitFlashRemaining > 0) {
+    const alpha = Math.min(0.45, state.john.hitFlashRemaining * 1.8);
+    gfx.rect(0, 0, viewW, viewH).stroke({ color: 0xff3b4e, width: 10, alpha });
+  }
+}
+
 function drawJohn(
   gfx: Graphics,
+  respawnText: Text,
   state: SimState,
   params: SimParams,
   ppu: number,
@@ -258,11 +485,27 @@ function drawJohn(
   gfx.clear();
 
   const { john } = state;
+
+  if (!john.alive) {
+    const dx = toScreenX(john.deathX);
+    const dy = toScreenY(john.deathY);
+    const w = params.johnWidth * ppu;
+    // Fallen silhouette
+    gfx.rect(dx - w * 0.65, dy - w * 0.25, w * 1.3, w * 0.25).fill({ color: 0x8f2836, alpha: 0.7 });
+    respawnText.visible = true;
+    respawnText.x = dx;
+    respawnText.y = dy - w * 0.55;
+    respawnText.text = `${Math.ceil(john.respawnRemaining)}`;
+    return;
+  }
+
+  respawnText.visible = false;
+
   const cx = toScreenX(john.x);
   const feetY = toScreenY(john.y);
   const w = params.johnWidth * ppu;
   const h = params.johnHeight * ppu;
-  const dir = john.facing;
+  const dir = john.aiming ? (Math.cos(john.aimAngle) >= 0 ? 1 : -1) : john.facing;
 
   // Ground shadow directly beneath John
   const shadowScale = Math.max(0.4, 1 - john.y / (params.johnHeight * 2.2));
@@ -277,10 +520,11 @@ function drawJohn(
   const stride =
     john.grounded && isMoving ? Math.sin(state.time * 14) * w * 0.24 : john.grounded ? 0 : w * 0.2;
 
-  const skin = 0xe8b48e;
+  const hurt = john.hitFlashRemaining > 0;
+  const skin = hurt ? 0xff9aa2 : 0xe8b48e;
   const hair = 0x4b3322;
-  const tankTop = 0xf4f6f9;
-  const tankShade = 0xcbd2de;
+  const tankTop = hurt ? 0xff5a67 : 0xf4f6f9;
+  const tankShade = hurt ? 0xd43b49 : 0xcbd2de;
   const pants = 0x263248;
 
   // Bare feet & legs
@@ -310,10 +554,23 @@ function drawJohn(
   // Tank top strap cutout around shoulders
   gfx.rect(cx - torsoW * 0.16, torsoY, torsoW * 0.32, torsoH * 0.18).fill(skin);
 
-  // Arms (bare skin)
-  const armW = w * 0.22;
-  const armH = h * 0.26;
-  gfx.rect(cx - stride * 0.5 - armW / 2, torsoY + torsoH * 0.15, armW, armH).fill(skin);
+  // Aiming arm & pistol
+  const muzzle = getMuzzlePosition(john, params);
+  const muzzleX = toScreenX(muzzle.x);
+  const muzzleY = toScreenY(muzzle.y);
+  const gunAngle = john.aiming ? john.aimAngle : dir > 0 ? 0 : Math.PI;
+  const gx = Math.cos(gunAngle);
+  const gy = -Math.sin(gunAngle); // screen Y down
+  const armLen = w * 0.42;
+  const gunLen = w * 0.48;
+  gfx
+    .moveTo(muzzleX, muzzleY)
+    .lineTo(muzzleX + gx * armLen, muzzleY + gy * armLen)
+    .stroke({ color: skin, width: Math.max(3, w * 0.16) });
+  gfx
+    .moveTo(muzzleX + gx * armLen, muzzleY + gy * armLen)
+    .lineTo(muzzleX + gx * (armLen + gunLen), muzzleY + gy * (armLen + gunLen))
+    .stroke({ color: 0xc8d2e0, width: Math.max(2.5, w * 0.12) });
 
   // Head
   const headW = w * 0.58;
@@ -330,6 +587,16 @@ function drawJohn(
   gfx.rect(eyeX, headY + headH * 0.45, Math.max(2, headW * 0.16), Math.max(2, headH * 0.16)).fill(
     0x1b2030,
   );
+
+  // Spawn protection aura (2 s invulnerability ring)
+  if (john.spawnProtectionRemaining > 0) {
+    const pulse = 0.35 + 0.25 * Math.sin(state.time * 16);
+    gfx.ellipse(cx, feetY - h * 0.5, w * 0.72, h * 0.62).stroke({
+      color: 0x6ce5ff,
+      width: 2,
+      alpha: pulse,
+    });
+  }
 }
 
 function drawDebugOverlay(

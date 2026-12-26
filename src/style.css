@@ -93,6 +93,18 @@ body,
   max-width: 110px;
 }
 
+.hud-hearts {
+  font-size: 16px;
+  letter-spacing: 2px;
+  color: #ff4d5a;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.hud-ammo {
+  color: #ffe07d;
+}
+
 .hud-badge {
   padding: 2px 7px;
   border-radius: 6px;
@@ -202,10 +214,48 @@ body,
   padding: 0 8px;
 }
 
+.right-controls {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.aim-joystick-zone {
+  position: relative;
+  width: 96px;
+  height: 96px;
+  border-radius: 50%;
+  background: var(--control-bg);
+  border: 2px solid rgba(245, 185, 66, 0.48);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  touch-action: none;
+}
+
+.aim-center-dot {
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 1.5px dashed rgba(255, 209, 102, 0.55);
+  pointer-events: none;
+}
+
+.aim-thumb {
+  background: linear-gradient(145deg, #d99f30, #8a5c11);
+  border-color: rgba(255, 232, 168, 0.72);
+}
+
+.aim-thumb.cancelling {
+  background: linear-gradient(145deg, #6b7280, #374151);
+  border-color: rgba(209, 213, 219, 0.65);
+}
+
 .jump-btn {
   appearance: none;
-  width: 88px;
-  height: 88px;
+  width: 78px;
+  height: 78px;
   border-radius: 50%;
   background: linear-gradient(160deg, #f5b942, #c98617);
   color: #151208;
@@ -352,7 +402,8 @@ body,
     padding: 4px 10px;
   }
 
-  .joystick-zone {
+  .joystick-zone,
+  .aim-joystick-zone {
     width: 68px;
     height: 68px;
   }

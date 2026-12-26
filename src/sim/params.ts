@@ -42,6 +42,23 @@ export const DEFAULT_SIM_PARAMS = {
   deskHeight: 0.095,
   crateWidth: 0.11,
   crateHeight: 0.13,
+
+  /** Pistol & survival combat parameters */
+  johnMaxHp: 3,
+  pistolCooldownSec: 0.5,
+  /** Bullet crosses 1 screen width in 0.6 s => 1/0.6 screen widths / s */
+  bulletCrossTimeSec: 0.6,
+  bulletSpeed: 1 / 0.6,
+  /** Total bullet range including any post-ricochet segment */
+  bulletMaxRange: 1.5,
+  /** Respawn countdown after death during survival (s) */
+  respawnDelaySec: 3,
+  /** Spawn/respawn invulnerability period (s) */
+  spawnProtectionSec: 2,
+  /** Relative height of John's muzzle from his feet (fraction of johnHeight) */
+  muzzleHeightFraction: 0.62,
+  /** Duration of visual hit flash (s) */
+  hitFlashSec: 0.25,
 } as const;
 
 export type SimParams = {

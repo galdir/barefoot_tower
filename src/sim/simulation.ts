@@ -1,9 +1,16 @@
 import { buildDefaultCorridorObstacles } from './corridor.js';
+import {
+  isReflectiveMaterial,
+  raycastCorridor,
+  reflectVector,
+  segmentIntersectsAabb,
+} from './geometry.js';
 import { DEFAULT_SIM_PARAMS, deriveJumpKinematics, type SimParams } from './params.js';
 import { normalizeSeed } from './rng.js';
-import type { Obstacle, PlayerInput, SimState } from './types.js';
+import type { BulletState, Obstacle, PlayerInput, SimState } from './types.js';
 
 const EPS = 1e-6;
+const TIMER_EPS = 1e-7;
 
 export interface SimulationOptions extends Partial<SimParams> {
   obstacles?: readonly Obstacle[];
@@ -41,6 +48,7 @@ export function createSimulation(seed: number, options?: SimulationOptions): Sim
     rngState: normalizedSeed,
     tick: 0,
     time: 0,
+    nextBulletId: 1,
     john: {
       x: spawnX,
       y: 0,
@@ -51,6 +59,17 @@ export function createSimulation(seed: number, options?: SimulationOptions): Sim
       standingOnId: 'floor',
       jumpElapsed: 0,
       jumpWasHeld: false,
+      hp: params.johnMaxHp,
+      maxHp: params.johnMaxHp,
+      alive: true,
+      respawnRemaining: 0,
+      spawnProtectionRemaining: params.spawnProtectionSec,
+      pistolCooldown: 0,
+      aiming: false,
+      aimAngle: 0,
+      hitFlashRemaining: 0,
+      deathX: spawnX,
+      deathY: 0,
     },
     camera: {
       x: initialCamX,
@@ -61,6 +80,8 @@ export function createSimulation(seed: number, options?: SimulationOptions): Sim
       floorHeight: params.floorHeight,
       obstacles,
     },
+    bullets: [],
+    events: [],
   };
 }
 
@@ -90,6 +111,23 @@ function findObstacleById(obstacles: readonly Obstacle[], id: string | 'floor' |
   return obstacles.find((o) => o.id === id);
 }
 
+function decrementTimer(value: number, dt: number): number {
+  if (value <= 0) return 0;
+  const next = Math.max(0, value - dt);
+  return next < TIMER_EPS ? 0 : next;
+}
+
+/** Returns John's muzzle world position used for aim prediction and shot origin. */
+export function getMuzzlePosition(
+  john: SimState['john'],
+  params: SimParams = DEFAULT_SIM_PARAMS,
+): { x: number; y: number } {
+  return {
+    x: john.x,
+    y: john.y + params.johnHeight * params.muzzleHeightFraction,
+  };
+}
+
 /**
  * Advances the simulation by one fixed step (default 1/60 s).
  * Pure with respect to DOM, rendering, and wall clock.
@@ -104,105 +142,152 @@ export function stepSimulation(
   const { gravity, initialVelocity } = deriveJumpKinematics(params);
   const { john, corridor, camera } = state;
 
-  const moveX = clampMoveInput(input.moveX);
-  john.vx = moveX * params.maxWalkSpeed;
+  state.events.length = 0;
 
-  if (Math.abs(moveX) > 0.01) {
-    john.facing = moveX > 0 ? 1 : -1;
-  }
+  // Decrement timers cleanly (with float tolerance so exact 30/120/180 tick limits match spec)
+  john.pistolCooldown = decrementTimer(john.pistolCooldown, dt);
+  john.spawnProtectionRemaining = decrementTimer(john.spawnProtectionRemaining, dt);
+  john.hitFlashRemaining = decrementTimer(john.hitFlashRemaining, dt);
 
-  // 1. Horizontal displacement with side collision against obstacles and walls
-  const prevX = john.x;
-  let nextX = prevX + john.vx * dt;
+  let moveX = 0;
 
-  if (john.vx !== 0) {
-    for (const obs of corridor.obstacles) {
-      if (!overlapsVertically(john.y, params.johnHeight, obs)) continue;
-      if (john.vx > 0 && prevX + halfW <= obs.x + EPS && nextX + halfW > obs.x) {
-        nextX = obs.x - halfW;
-      } else if (
-        john.vx < 0 &&
-        prevX - halfW >= obs.x + obs.width - EPS &&
-        nextX - halfW < obs.x + obs.width
-      ) {
-        nextX = obs.x + obs.width + halfW;
-      }
+  if (!john.alive) {
+    john.vx = 0;
+    john.vy = 0;
+    john.aiming = false;
+    john.jumpWasHeld = input.jump;
+    john.respawnRemaining = Math.max(0, john.respawnRemaining - dt);
+    if (john.respawnRemaining <= TIMER_EPS) {
+      respawnJohn(state, params);
     }
-  }
+  } else {
+    moveX = clampMoveInput(input.moveX);
+    john.vx = moveX * params.maxWalkSpeed;
 
-  // Clamp to corridor left/right walls
-  nextX = Math.max(halfW, Math.min(corridor.width - halfW, nextX));
-  john.x = nextX;
-
-  // 2. Check if John walked off the obstacle he was standing on
-  if (john.grounded && john.standingOnId && john.standingOnId !== 'floor') {
-    const support = findObstacleById(corridor.obstacles, john.standingOnId);
-    if (!support || !overlapsHorizontally(john.x, halfW, support)) {
-      john.grounded = false;
-      john.standingOnId = null;
-      john.vy = 0;
+    if (Math.abs(moveX) > 0.01) {
+      john.facing = moveX > 0 ? 1 : -1;
     }
-  }
 
-  // 3. Jump trigger (no double jump; must be grounded and newly pressed)
-  const jumpPressed = input.jump && !john.jumpWasHeld;
-  if (john.grounded && jumpPressed) {
-    john.vy = initialVelocity;
-    john.grounded = false;
-    john.standingOnId = null;
-    john.jumpElapsed = 0;
-  }
-  john.jumpWasHeld = input.jump;
+    // 1. Horizontal displacement with side collision against obstacles and walls
+    const prevX = john.x;
+    let nextX = prevX + john.vx * dt;
 
-  // 4. Vertical integration (exact constant-acceleration step) & landing
-  if (!john.grounded) {
-    const prevY = john.y;
-    const prevVy = john.vy;
-    const nextY = prevY + prevVy * dt - 0.5 * gravity * dt * dt;
-    const nextVy = prevVy - gravity * dt;
-
-    john.jumpElapsed += dt;
-
-    let landedSurfaceY: number | null = null;
-    let landedId: string | 'floor' | null = null;
-
-    if (prevVy <= 0 || nextVy <= 0) {
-      // Check obstacle top surfaces (pick highest crossed surface)
+    if (john.vx !== 0) {
       for (const obs of corridor.obstacles) {
-        const topY = obs.y + obs.height;
-        if (!overlapsHorizontally(john.x, halfW, obs)) continue;
-        if (prevY >= topY - EPS && nextY <= topY + EPS) {
-          if (landedSurfaceY === null || topY > landedSurfaceY) {
-            landedSurfaceY = topY;
-            landedId = obs.id;
-          }
+        if (!overlapsVertically(john.y, params.johnHeight, obs)) continue;
+        if (john.vx > 0 && prevX + halfW <= obs.x + EPS && nextX + halfW > obs.x) {
+          nextX = obs.x - halfW;
+        } else if (
+          john.vx < 0 &&
+          prevX - halfW >= obs.x + obs.width - EPS &&
+          nextX - halfW < obs.x + obs.width
+        ) {
+          nextX = obs.x + obs.width + halfW;
         }
       }
     }
 
-    // Check floor
-    if (landedSurfaceY === null && nextY <= EPS) {
-      landedSurfaceY = 0;
-      landedId = 'floor';
+    // Clamp to corridor left/right walls
+    nextX = Math.max(halfW, Math.min(corridor.width - halfW, nextX));
+    john.x = nextX;
+
+    // 2. Check if John walked off the obstacle he was standing on
+    if (john.grounded && john.standingOnId && john.standingOnId !== 'floor') {
+      const support = findObstacleById(corridor.obstacles, john.standingOnId);
+      if (!support || !overlapsHorizontally(john.x, halfW, support)) {
+        john.grounded = false;
+        john.standingOnId = null;
+        john.vy = 0;
+      }
     }
 
-    if (landedSurfaceY !== null && landedId !== null) {
-      john.y = landedSurfaceY;
-      john.vy = 0;
-      john.grounded = true;
-      john.standingOnId = landedId;
+    // 3. Jump trigger (no double jump; must be grounded and newly pressed)
+    const jumpPressed = input.jump && !john.jumpWasHeld;
+    if (john.grounded && jumpPressed) {
+      john.vy = initialVelocity;
+      john.grounded = false;
+      john.standingOnId = null;
       john.jumpElapsed = 0;
+    }
+    john.jumpWasHeld = input.jump;
+
+    // 4. Vertical integration (exact constant-acceleration step) & landing
+    if (!john.grounded) {
+      const prevY = john.y;
+      const prevVy = john.vy;
+      const nextY = prevY + prevVy * dt - 0.5 * gravity * dt * dt;
+      const nextVy = prevVy - gravity * dt;
+
+      john.jumpElapsed += dt;
+
+      let landedSurfaceY: number | null = null;
+      let landedId: string | 'floor' | null = null;
+
+      if (prevVy <= 0 || nextVy <= 0) {
+        // Check obstacle top surfaces (pick highest crossed surface)
+        for (const obs of corridor.obstacles) {
+          const topY = obs.y + obs.height;
+          if (!overlapsHorizontally(john.x, halfW, obs)) continue;
+          if (prevY >= topY - EPS && nextY <= topY + EPS) {
+            if (landedSurfaceY === null || topY > landedSurfaceY) {
+              landedSurfaceY = topY;
+              landedId = obs.id;
+            }
+          }
+        }
+      }
+
+      // Check floor
+      if (landedSurfaceY === null && nextY <= EPS) {
+        landedSurfaceY = 0;
+        landedId = 'floor';
+      }
+
+      if (landedSurfaceY !== null && landedId !== null) {
+        john.y = landedSurfaceY;
+        john.vy = 0;
+        john.grounded = true;
+        john.standingOnId = landedId;
+        john.jumpElapsed = 0;
+      } else {
+        john.y = nextY;
+        john.vy = nextVy;
+      }
+    }
+
+    // 5. Manual 360° aim, cancel, and pistol fire (never reduces walk speed)
+    if (input.aimCancel) {
+      john.aiming = false;
     } else {
-      john.y = nextY;
-      john.vy = nextVy;
+      if (typeof input.aimAngle === 'number' && Number.isFinite(input.aimAngle)) {
+        john.aimAngle = input.aimAngle;
+      }
+      if (input.aimActive) {
+        john.aiming = true;
+      }
+      if (input.fire) {
+        john.aiming = false;
+        tryFirePistol(state, params);
+      } else if (!input.aimActive) {
+        john.aiming = false;
+      }
     }
   }
 
-  // 5. Smooth camera with directional lookahead
+  // 6. Advance active projectiles (survive shooter death during survival phase)
+  stepBullets(state, dt, params);
+
+  // 7. Smooth camera with directional lookahead (anticipates walk or aim direction)
+  const aimLook =
+    john.alive && john.aiming
+      ? Math.cos(john.aimAngle) * params.cameraLookAheadDistance
+      : null;
   const targetLookAhead =
-    Math.abs(moveX) > 0.01
-      ? moveX * params.cameraLookAheadDistance
-      : john.facing * params.cameraLookAheadDistance * 0.5;
+    aimLook !== null
+      ? aimLook
+      : Math.abs(moveX) > 0.01
+        ? moveX * params.cameraLookAheadDistance
+        : john.facing * params.cameraLookAheadDistance * 0.5;
   const lookAheadAlpha = 1 - Math.exp(-params.cameraLookAheadSmoothRate * dt);
   camera.lookAhead += (targetLookAhead - camera.lookAhead) * lookAheadAlpha;
 
@@ -215,9 +300,201 @@ export function stepSimulation(
   camera.x += (desiredCamX - camera.x) * camAlpha;
   camera.x = clampCameraX(camera.x, corridor.width, params.screenWidth);
 
-  // 6. Advance fixed clock
+  // 8. Advance fixed clock
   state.tick += 1;
   state.time = state.tick * dt;
+}
+
+function respawnJohn(state: SimState, params: SimParams): void {
+  const { john, corridor } = state;
+  const halfW = params.johnWidth / 2;
+  let respawnX = Math.max(halfW, Math.min(corridor.width - halfW, john.deathX));
+  // Ensure respawn spot is not overlapping an obstacle
+  for (const obs of corridor.obstacles) {
+    if (overlapsHorizontally(respawnX, halfW, obs) && obs.y <= EPS) {
+      const leftOption = obs.x - halfW - 0.01;
+      const rightOption = obs.x + obs.width + halfW + 0.01;
+      if (leftOption >= halfW) {
+        respawnX = leftOption;
+      } else if (rightOption <= corridor.width - halfW) {
+        respawnX = rightOption;
+      }
+    }
+  }
+  john.x = respawnX;
+  john.y = 0;
+  john.vx = 0;
+  john.vy = 0;
+  john.grounded = true;
+  john.standingOnId = 'floor';
+  john.jumpElapsed = 0;
+  john.hp = john.maxHp;
+  john.alive = true;
+  john.respawnRemaining = 0;
+  john.spawnProtectionRemaining = params.spawnProtectionSec;
+  john.pistolCooldown = 0;
+  john.aiming = false;
+  john.hitFlashRemaining = 0;
+  state.events.push({ type: 'respawn', targetId: 'john', x: john.x, y: john.y });
+}
+
+function tryFirePistol(state: SimState, params: SimParams): void {
+  const { john } = state;
+  if (!john.alive || john.pistolCooldown > TIMER_EPS) return;
+
+  const angle = john.aimAngle;
+  const dx = Math.cos(angle);
+  const dy = Math.sin(angle);
+  const muzzle = getMuzzlePosition(john, params);
+  const muzzleX = muzzle.x;
+  const muzzleY = muzzle.y;
+
+  // Attacking cancels spawn protection immediately
+  john.spawnProtectionRemaining = 0;
+  john.pistolCooldown = params.pistolCooldownSec;
+
+  const bullet: BulletState = {
+    id: state.nextBulletId++,
+    ownerId: 'john',
+    x: muzzleX,
+    y: muzzleY,
+    vx: dx * params.bulletSpeed,
+    vy: dy * params.bulletSpeed,
+    remainingRange: params.bulletMaxRange,
+    bouncesRemaining: 1,
+    hasReflected: false,
+  };
+  state.bullets.push(bullet);
+  state.events.push({ type: 'shot', ownerId: 'john', x: muzzleX, y: muzzleY, angle });
+}
+
+function stepBullets(state: SimState, dt: number, params: SimParams): void {
+  const { bullets, corridor, john } = state;
+  const halfW = params.johnWidth / 2;
+  const survivors: BulletState[] = [];
+
+  for (const b of bullets) {
+    let distLeft = Math.min(Math.hypot(b.vx, b.vy) * dt, b.remainingRange);
+    let alive = distLeft > TIMER_EPS;
+
+    while (alive && distLeft > TIMER_EPS) {
+      const speed = Math.hypot(b.vx, b.vy);
+      if (speed <= TIMER_EPS) {
+        alive = false;
+        break;
+      }
+      const dx = b.vx / speed;
+      const dy = b.vy / speed;
+
+      const geoHit = raycastCorridor(b.x, b.y, dx, dy, distLeft, corridor);
+      const segLen = geoHit ? geoHit.distance : distLeft;
+      const endX = b.x + dx * segLen;
+      const endY = b.y + dy * segLen;
+
+      // Check character hit along this sub-segment (only John exists in this milestone slice)
+      let hitJohn = false;
+      if (john.alive && (b.ownerId !== 'john' || b.hasReflected)) {
+        const t = segmentIntersectsAabb(
+          b.x,
+          b.y,
+          endX,
+          endY,
+          john.x - halfW,
+          john.y,
+          john.x + halfW,
+          john.y + params.johnHeight,
+        );
+        if (t !== null) {
+          const hx = b.x + (endX - b.x) * t;
+          const hy = b.y + (endY - b.y) * t;
+          hitJohn = true;
+          alive = false;
+
+          if (john.spawnProtectionRemaining > TIMER_EPS) {
+            state.events.push({
+              type: 'hit',
+              targetId: 'john',
+              ownerId: b.ownerId,
+              x: hx,
+              y: hy,
+              damage: 0,
+              blockedByProtection: true,
+            });
+          } else {
+            john.hp = Math.max(0, john.hp - 1);
+            john.hitFlashRemaining = params.hitFlashSec;
+            state.events.push({
+              type: 'hit',
+              targetId: 'john',
+              ownerId: b.ownerId,
+              x: hx,
+              y: hy,
+              damage: 1,
+              blockedByProtection: false,
+            });
+            if (john.hp === 0) {
+              john.alive = false;
+              john.aiming = false;
+              john.vx = 0;
+              john.vy = 0;
+              john.respawnRemaining = params.respawnDelaySec;
+              john.deathX = john.x;
+              john.deathY = john.y;
+              state.events.push({ type: 'death', targetId: 'john', x: john.x, y: john.y });
+            }
+          }
+        }
+      }
+
+      if (hitJohn) break;
+
+      if (geoHit) {
+        b.x = geoHit.x;
+        b.y = geoHit.y;
+        b.remainingRange -= geoHit.distance;
+        distLeft -= geoHit.distance;
+
+        if (!isReflectiveMaterial(geoHit.material) || b.bouncesRemaining <= 0) {
+          state.events.push({
+            type: 'absorb',
+            x: geoHit.x,
+            y: geoHit.y,
+            material: geoHit.material,
+          });
+          alive = false;
+        } else {
+          const refl = reflectVector(dx, dy, geoHit.nx, geoHit.ny);
+          b.vx = refl.x * speed;
+          b.vy = refl.y * speed;
+          b.x += geoHit.nx * 1e-5;
+          b.y += geoHit.ny * 1e-5;
+          b.bouncesRemaining -= 1;
+          b.hasReflected = true;
+          state.events.push({
+            type: 'ricochet',
+            x: geoHit.x,
+            y: geoHit.y,
+            material: geoHit.material,
+          });
+        }
+      } else {
+        b.x = endX;
+        b.y = endY;
+        b.remainingRange -= segLen;
+        distLeft -= segLen;
+      }
+
+      if (b.remainingRange <= TIMER_EPS) {
+        alive = false;
+      }
+    }
+
+    if (alive) {
+      survivors.push(b);
+    }
+  }
+
+  state.bullets = survivors;
 }
 
 /**
