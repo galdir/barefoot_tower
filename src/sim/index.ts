@@ -9,6 +9,7 @@ export {
   stepFixedClock,
   type FixedClock,
 } from './clock.js';
+export { DUCT_DESTINATION_MAP, buildBuilding } from './building.js';
 export { buildDefaultCorridorObstacles } from './corridor.js';
 export {
   computePistolTrajectory,
@@ -21,6 +22,7 @@ export {
 export { nextRandom, normalizeSeed } from './rng.js';
 export {
   clampCameraX,
+  clampCameraY,
   createSimulation,
   getMuzzlePosition,
   replaySimulation,
@@ -30,10 +32,14 @@ export {
 } from './simulation.js';
 export {
   NEUTRAL_INPUT,
+  type BuildingState,
   type BulletState,
   type CameraState,
   type CorridorState,
+  type DuctAccess,
+  type ElevatorAccess,
   type Facing,
+  type FloorState,
   type JohnState,
   type Obstacle,
   type ObstacleKind,
@@ -42,6 +48,7 @@ export {
   type RayHit,
   type SimEvent,
   type SimState,
+  type StairShaft,
   type SurfaceMaterial,
   type TrajectoryResult,
   type Vec2,

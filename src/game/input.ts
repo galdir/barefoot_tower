@@ -4,6 +4,7 @@ export interface InputController {
   readInput(): PlayerInput;
   neutralize(): void;
   setJoystickValue(value: number): void;
+  setJoystickVector(x: number, y: number): void;
   setJumpButton(pressed: boolean): void;
   setAim(active: boolean, angle: number): void;
   cancelAim(): void;
@@ -14,8 +15,11 @@ export interface InputController {
 export function createInputController(): InputController {
   let leftHeld = false;
   let rightHeld = false;
+  let upHeld = false;
+  let downHeld = false;
   let keyJumpHeld = false;
-  let joystickValue = 0;
+  let joystickX = 0;
+  let joystickY = 0;
   let touchJumpHeld = false;
   let aimActive = false;
   let aimAngle = 0;
@@ -25,7 +29,7 @@ export function createInputController(): InputController {
   const isTypingTarget = (target: EventTarget | null): boolean => {
     if (!(target instanceof HTMLElement)) return false;
     const tag = target.tagName;
-    return tag === 'INPUT' || tag === 'TEXTAREA' || target.isContentEditable;
+    return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable;
   };
 
   const onKeyDown = (event: KeyboardEvent) => {
@@ -39,6 +43,14 @@ export function createInputController(): InputController {
       case 'KeyD':
       case 'ArrowRight':
         rightHeld = true;
+        break;
+      case 'KeyW':
+      case 'ArrowUp':
+        upHeld = true;
+        break;
+      case 'KeyS':
+      case 'ArrowDown':
+        downHeld = true;
         break;
       case 'Space':
         event.preventDefault();
@@ -59,6 +71,14 @@ export function createInputController(): InputController {
       case 'ArrowRight':
         rightHeld = false;
         break;
+      case 'KeyW':
+      case 'ArrowUp':
+        upHeld = false;
+        break;
+      case 'KeyS':
+      case 'ArrowDown':
+        downHeld = false;
+        break;
       case 'Space':
         keyJumpHeld = false;
         break;
@@ -70,8 +90,11 @@ export function createInputController(): InputController {
   const neutralize = () => {
     leftHeld = false;
     rightHeld = false;
+    upHeld = false;
+    downHeld = false;
     keyJumpHeld = false;
-    joystickValue = 0;
+    joystickX = 0;
+    joystickY = 0;
     touchJumpHeld = false;
     if (aimActive) {
       pendingCancel = true;
@@ -94,13 +117,16 @@ export function createInputController(): InputController {
   return {
     readInput(): PlayerInput {
       const keyboardX = (rightHeld ? 1 : 0) - (leftHeld ? 1 : 0);
-      const moveX = Math.abs(joystickValue) > 0.01 ? joystickValue : keyboardX;
+      const keyboardY = (upHeld ? 1 : 0) - (downHeld ? 1 : 0);
+      const moveX = Math.abs(joystickX) > 0.01 ? joystickX : keyboardX;
+      const moveY = Math.abs(joystickY) > 0.01 ? joystickY : keyboardY;
       const fire = pendingFire && !pendingCancel;
       const aimCancel = pendingCancel;
       pendingFire = false;
       pendingCancel = false;
       return {
         moveX: Math.max(-1, Math.min(1, moveX)),
+        moveY: Math.max(-1, Math.min(1, moveY)),
         jump: keyJumpHeld || touchJumpHeld,
         aimActive,
         aimAngle,
@@ -110,7 +136,11 @@ export function createInputController(): InputController {
     },
     neutralize,
     setJoystickValue(value: number) {
-      joystickValue = Number.isFinite(value) ? Math.max(-1, Math.min(1, value)) : 0;
+      joystickX = Number.isFinite(value) ? Math.max(-1, Math.min(1, value)) : 0;
+    },
+    setJoystickVector(x: number, y: number) {
+      joystickX = Number.isFinite(x) ? Math.max(-1, Math.min(1, x)) : 0;
+      joystickY = Number.isFinite(y) ? Math.max(-1, Math.min(1, y)) : 0;
     },
     setJumpButton(pressed: boolean) {
       touchJumpHeld = pressed;

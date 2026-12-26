@@ -1,4 +1,4 @@
-import { buildDefaultCorridorObstacles } from './corridor.js';
+import { buildBuilding } from './building.js';
 import {
   isReflectiveMaterial,
   raycastCorridor,
@@ -7,13 +7,26 @@ import {
 } from './geometry.js';
 import { DEFAULT_SIM_PARAMS, deriveJumpKinematics, type SimParams } from './params.js';
 import { normalizeSeed } from './rng.js';
-import type { BulletState, Obstacle, PlayerInput, SimState } from './types.js';
+import type {
+  BuildingState,
+  BulletState,
+  CorridorState,
+  FloorState,
+  Obstacle,
+  PlayerInput,
+  SimState,
+  StairShaft,
+} from './types.js';
 
 const EPS = 1e-6;
 const TIMER_EPS = 1e-7;
+const STAIR_INPUT_DEADZONE = 0.15;
+const STAIR_FLOOR_DETACH_TOL = 0.025;
 
 export interface SimulationOptions extends Partial<SimParams> {
   obstacles?: readonly Obstacle[];
+  /** Optional 0-based starting floor (0 = Andar 1, 4 = Andar 5) */
+  spawnFloor?: number;
 }
 
 export function resolveSimParams(options?: Partial<SimParams>): SimParams {
@@ -32,16 +45,72 @@ export function clampCameraX(rawX: number, corridorWidth: number, screenWidth: n
   return Math.max(halfScreen, Math.min(corridorWidth - halfScreen, rawX));
 }
 
+export function clampCameraY(
+  rawY: number,
+  floorCount: number,
+  floorHeight: number,
+  visibleFloors: number,
+): number {
+  const totalHeight = floorCount * floorHeight;
+  const halfViewHeight = (visibleFloors * floorHeight) / 2;
+  if (totalHeight <= visibleFloors * floorHeight) {
+    return totalHeight / 2;
+  }
+  return Math.max(halfViewHeight, Math.min(totalHeight - halfViewHeight, rawY));
+}
+
+function getFloorIndexForY(y: number, building: BuildingState): number {
+  const raw = Math.floor((y + EPS) / building.floorHeight);
+  return Math.max(0, Math.min(building.floorCount - 1, raw));
+}
+
+function getActiveFloorIndexForJohn(y: number, building: BuildingState): number {
+  const raw = Math.round(y / building.floorHeight);
+  return Math.max(0, Math.min(building.floorCount - 1, raw));
+}
+
+function corridorForFloor(floor: FloorState): CorridorState {
+  return {
+    width: floor.width,
+    floorHeight: floor.height,
+    baseY: floor.baseY,
+    obstacles: floor.obstacles,
+  };
+}
+
+function findStairAtX(building: BuildingState, x: number, captureHalfWidth: number): StairShaft | null {
+  for (const stair of building.stairs) {
+    if (Math.abs(x - stair.x) <= captureHalfWidth) {
+      return stair;
+    }
+  }
+  return null;
+}
+
+function findStairById(building: BuildingState, id: string | null): StairShaft | null {
+  if (!id) return null;
+  return building.stairs.find((s) => s.id === id) ?? null;
+}
+
 export function createSimulation(seed: number, options?: SimulationOptions): SimState {
   const params = resolveSimParams(options);
   const normalizedSeed = normalizeSeed(seed);
-  const obstacles = options?.obstacles
-    ? options.obstacles.map((o) => ({ ...o }))
-    : buildDefaultCorridorObstacles(params);
+  const building = buildBuilding(params, options?.obstacles);
+
+  const requestedFloor = options?.spawnFloor ?? 0;
+  const spawnFloorIndex = Math.max(0, Math.min(building.floorCount - 1, Math.floor(requestedFloor)));
+  const spawnFloor = building.floors[spawnFloorIndex];
+  const spawnY = spawnFloor.baseY;
 
   const halfJohnW = params.johnWidth / 2;
   const spawnX = Math.max(halfJohnW, Math.min(params.corridorWidth - halfJohnW, params.spawnX));
   const initialCamX = clampCameraX(spawnX, params.corridorWidth, params.screenWidth);
+  const initialCamY = clampCameraY(
+    spawnY + params.floorHeight * 0.5,
+    building.floorCount,
+    building.floorHeight,
+    params.visibleFloors,
+  );
 
   return {
     seed: normalizedSeed,
@@ -51,10 +120,12 @@ export function createSimulation(seed: number, options?: SimulationOptions): Sim
     nextBulletId: 1,
     john: {
       x: spawnX,
-      y: 0,
+      y: spawnY,
       vx: 0,
       vy: 0,
       facing: 1,
+      floorIndex: spawnFloorIndex,
+      onStairId: null,
       grounded: true,
       standingOnId: 'floor',
       jumpElapsed: 0,
@@ -69,17 +140,15 @@ export function createSimulation(seed: number, options?: SimulationOptions): Sim
       aimAngle: 0,
       hitFlashRemaining: 0,
       deathX: spawnX,
-      deathY: 0,
+      deathY: spawnY,
     },
     camera: {
       x: initialCamX,
+      y: initialCamY,
       lookAhead: 0,
     },
-    corridor: {
-      width: params.corridorWidth,
-      floorHeight: params.floorHeight,
-      obstacles,
-    },
+    building,
+    corridor: corridorForFloor(spawnFloor),
     bullets: [],
     events: [],
   };
@@ -117,6 +186,15 @@ function decrementTimer(value: number, dt: number): number {
   return next < TIMER_EPS ? 0 : next;
 }
 
+function detachFromStair(john: SimState['john'], floorY: number, floorIndex: number): void {
+  john.onStairId = null;
+  john.y = floorY;
+  john.vy = 0;
+  john.grounded = true;
+  john.standingOnId = 'floor';
+  john.floorIndex = floorIndex;
+}
+
 /** Returns John's muzzle world position used for aim prediction and shot origin. */
 export function getMuzzlePosition(
   john: SimState['john'],
@@ -140,7 +218,8 @@ export function stepSimulation(
   const dt = params.fixedDt;
   const halfW = params.johnWidth / 2;
   const { gravity, initialVelocity } = deriveJumpKinematics(params);
-  const { john, corridor, camera } = state;
+  const { john, building, camera } = state;
+  const climbSpeed = building.floorHeight / params.stairClimbDurationSec;
 
   state.events.length = 0;
 
@@ -150,11 +229,13 @@ export function stepSimulation(
   john.hitFlashRemaining = decrementTimer(john.hitFlashRemaining, dt);
 
   let moveX = 0;
+  let moveY = 0;
 
   if (!john.alive) {
     john.vx = 0;
     john.vy = 0;
     john.aiming = false;
+    john.onStairId = null;
     john.jumpWasHeld = input.jump;
     john.respawnRemaining = Math.max(0, john.respawnRemaining - dt);
     if (john.respawnRemaining <= TIMER_EPS) {
@@ -162,100 +243,175 @@ export function stepSimulation(
     }
   } else {
     moveX = clampMoveInput(input.moveX);
-    john.vx = moveX * params.maxWalkSpeed;
+    moveY = clampMoveInput(input.moveY ?? 0);
 
-    if (Math.abs(moveX) > 0.01) {
-      john.facing = moveX > 0 ? 1 : -1;
-    }
-
-    // 1. Horizontal displacement with side collision against obstacles and walls
-    const prevX = john.x;
-    let nextX = prevX + john.vx * dt;
-
-    if (john.vx !== 0) {
-      for (const obs of corridor.obstacles) {
-        if (!overlapsVertically(john.y, params.johnHeight, obs)) continue;
-        if (john.vx > 0 && prevX + halfW <= obs.x + EPS && nextX + halfW > obs.x) {
-          nextX = obs.x - halfW;
-        } else if (
-          john.vx < 0 &&
-          prevX - halfW >= obs.x + obs.width - EPS &&
-          nextX - halfW < obs.x + obs.width
-        ) {
-          nextX = obs.x + obs.width + halfW;
+    // 0. Stair attachment check when not currently on a stair
+    if (!john.onStairId && Math.abs(moveY) > STAIR_INPUT_DEADZONE) {
+      const candidate = findStairAtX(building, john.x, params.stairCaptureHalfWidth);
+      if (candidate) {
+        const stairMinY = candidate.bottomFloor * building.floorHeight;
+        const stairMaxY = candidate.topFloor * building.floorHeight;
+        const canGoUp = moveY > STAIR_INPUT_DEADZONE && john.y < stairMaxY - EPS;
+        const canGoDown = moveY < -STAIR_INPUT_DEADZONE && john.y > stairMinY + EPS;
+        if (canGoUp || canGoDown) {
+          john.onStairId = candidate.id;
+          john.x = candidate.x;
+          john.grounded = false;
+          john.standingOnId = null;
+          john.vx = 0;
+          john.vy = 0;
+          john.jumpElapsed = 0;
         }
       }
     }
 
-    // Clamp to corridor left/right walls
-    nextX = Math.max(halfW, Math.min(corridor.width - halfW, nextX));
-    john.x = nextX;
+    const activeStair = findStairById(building, john.onStairId);
+    if (activeStair) {
+      // Climbing / stopping mid-stair: no gravity, no jump, no stair sound, aim stays available
+      const stairMinY = activeStair.bottomFloor * building.floorHeight;
+      const stairMaxY = activeStair.topFloor * building.floorHeight;
+      john.jumpWasHeld = input.jump;
 
-    // 2. Check if John walked off the obstacle he was standing on
-    if (john.grounded && john.standingOnId && john.standingOnId !== 'floor') {
-      const support = findObstacleById(corridor.obstacles, john.standingOnId);
-      if (!support || !overlapsHorizontally(john.x, halfW, support)) {
-        john.grounded = false;
-        john.standingOnId = null;
-        john.vy = 0;
+      const nearestFloorIdx = getActiveFloorIndexForJohn(john.y, building);
+      const nearestFloorY = nearestFloorIdx * building.floorHeight;
+      const alignedWithFloor = Math.abs(john.y - nearestFloorY) <= STAIR_FLOOR_DETACH_TOL;
+
+      if (Math.abs(moveY) <= STAIR_INPUT_DEADZONE && alignedWithFloor && Math.abs(moveX) > STAIR_INPUT_DEADZONE) {
+        // Step horizontally off the stair onto the aligned floor
+        detachFromStair(john, nearestFloorY, nearestFloorIdx);
+      } else {
+        john.vx = 0;
+        john.x = activeStair.x;
+        if (Math.abs(moveY) > STAIR_INPUT_DEADZONE) {
+          john.vy = moveY * climbSpeed;
+          const nextY = john.y + john.vy * dt;
+          if (nextY >= stairMaxY - EPS) {
+            detachFromStair(john, stairMaxY, activeStair.topFloor);
+          } else if (nextY <= stairMinY + EPS) {
+            detachFromStair(john, stairMinY, activeStair.bottomFloor);
+          } else {
+            john.y = nextY;
+          }
+        } else {
+          // Stopped mid-stair
+          john.vy = 0;
+        }
       }
     }
 
-    // 3. Jump trigger (no double jump; must be grounded and newly pressed)
-    const jumpPressed = input.jump && !john.jumpWasHeld;
-    if (john.grounded && jumpPressed) {
-      john.vy = initialVelocity;
-      john.grounded = false;
-      john.standingOnId = null;
-      john.jumpElapsed = 0;
-    }
-    john.jumpWasHeld = input.jump;
+    if (!john.onStairId) {
+      // Normal horizontal walking and vertical jumping on the current floor
+      const floorIndex = getActiveFloorIndexForJohn(john.y, building);
+      const floor = building.floors[floorIndex];
+      const floorBaseY = floor.baseY;
+      const floorCeilingY = floorBaseY + floor.height;
+      const floorObstacles = floor.obstacles;
 
-    // 4. Vertical integration (exact constant-acceleration step) & landing
-    if (!john.grounded) {
-      const prevY = john.y;
-      const prevVy = john.vy;
-      const nextY = prevY + prevVy * dt - 0.5 * gravity * dt * dt;
-      const nextVy = prevVy - gravity * dt;
+      john.vx = moveX * params.maxWalkSpeed;
 
-      john.jumpElapsed += dt;
+      if (Math.abs(moveX) > 0.01) {
+        john.facing = moveX > 0 ? 1 : -1;
+      }
 
-      let landedSurfaceY: number | null = null;
-      let landedId: string | 'floor' | null = null;
+      // 1. Horizontal displacement with side collision against obstacles and walls
+      const prevX = john.x;
+      let nextX = prevX + john.vx * dt;
 
-      if (prevVy <= 0 || nextVy <= 0) {
-        // Check obstacle top surfaces (pick highest crossed surface)
-        for (const obs of corridor.obstacles) {
-          const topY = obs.y + obs.height;
-          if (!overlapsHorizontally(john.x, halfW, obs)) continue;
-          if (prevY >= topY - EPS && nextY <= topY + EPS) {
-            if (landedSurfaceY === null || topY > landedSurfaceY) {
-              landedSurfaceY = topY;
-              landedId = obs.id;
-            }
+      if (john.vx !== 0) {
+        for (const obs of floorObstacles) {
+          if (!overlapsVertically(john.y, params.johnHeight, obs)) continue;
+          if (john.vx > 0 && prevX + halfW <= obs.x + EPS && nextX + halfW > obs.x) {
+            nextX = obs.x - halfW;
+          } else if (
+            john.vx < 0 &&
+            prevX - halfW >= obs.x + obs.width - EPS &&
+            nextX - halfW < obs.x + obs.width
+          ) {
+            nextX = obs.x + obs.width + halfW;
           }
         }
       }
 
-      // Check floor
-      if (landedSurfaceY === null && nextY <= EPS) {
-        landedSurfaceY = 0;
-        landedId = 'floor';
+      // Clamp to corridor left/right walls
+      nextX = Math.max(halfW, Math.min(floor.width - halfW, nextX));
+      john.x = nextX;
+
+      // 2. Check if John walked off the obstacle he was standing on
+      if (john.grounded && john.standingOnId && john.standingOnId !== 'floor') {
+        const support = findObstacleById(floorObstacles, john.standingOnId);
+        if (!support || !overlapsHorizontally(john.x, halfW, support)) {
+          john.grounded = false;
+          john.standingOnId = null;
+          john.vy = 0;
+        }
       }
 
-      if (landedSurfaceY !== null && landedId !== null) {
-        john.y = landedSurfaceY;
-        john.vy = 0;
-        john.grounded = true;
-        john.standingOnId = landedId;
+      // 3. Jump trigger (no double jump; must be grounded and newly pressed)
+      const jumpPressed = input.jump && !john.jumpWasHeld;
+      if (john.grounded && jumpPressed) {
+        john.vy = initialVelocity;
+        john.grounded = false;
+        john.standingOnId = null;
         john.jumpElapsed = 0;
-      } else {
-        john.y = nextY;
-        john.vy = nextVy;
+      }
+      john.jumpWasHeld = input.jump;
+
+      // 4. Vertical integration (exact constant-acceleration step) & landing
+      if (!john.grounded) {
+        const prevY = john.y;
+        const prevVy = john.vy;
+        let nextY = prevY + prevVy * dt - 0.5 * gravity * dt * dt;
+        let nextVy = prevVy - gravity * dt;
+
+        // Prevent regular jump from ever passing upward through the ceiling slab
+        if (nextY + params.johnHeight > floorCeilingY) {
+          nextY = floorCeilingY - params.johnHeight;
+          if (nextVy > 0) nextVy = 0;
+        }
+
+        john.jumpElapsed += dt;
+
+        let landedSurfaceY: number | null = null;
+        let landedId: string | 'floor' | null = null;
+
+        if (prevVy <= 0 || nextVy <= 0) {
+          // Check obstacle top surfaces on this floor (pick highest crossed surface)
+          for (const obs of floorObstacles) {
+            const topY = obs.y + obs.height;
+            if (!overlapsHorizontally(john.x, halfW, obs)) continue;
+            if (prevY >= topY - EPS && nextY <= topY + EPS) {
+              if (landedSurfaceY === null || topY > landedSurfaceY) {
+                landedSurfaceY = topY;
+                landedId = obs.id;
+              }
+            }
+          }
+        }
+
+        // Check floor slab
+        if (landedSurfaceY === null && nextY <= floorBaseY + EPS) {
+          landedSurfaceY = floorBaseY;
+          landedId = 'floor';
+        }
+
+        if (landedSurfaceY !== null && landedId !== null) {
+          john.y = landedSurfaceY;
+          john.vy = 0;
+          john.grounded = true;
+          john.standingOnId = landedId;
+          john.jumpElapsed = 0;
+        } else {
+          john.y = nextY;
+          john.vy = nextVy;
+        }
       }
     }
 
-    // 5. Manual 360° aim, cancel, and pistol fire (never reduces walk speed)
+    // Update John's current floor index & keep state.corridor synced
+    john.floorIndex = getActiveFloorIndexForJohn(john.y, building);
+    state.corridor = corridorForFloor(building.floors[john.floorIndex]);
+
+    // 5. Manual 360° aim, cancel, and pistol fire (never reduces walk speed; available on stairs)
     if (input.aimCancel) {
       john.aiming = false;
     } else {
@@ -277,7 +433,7 @@ export function stepSimulation(
   // 6. Advance active projectiles (survive shooter death during survival phase)
   stepBullets(state, dt, params);
 
-  // 7. Smooth camera with directional lookahead (anticipates walk or aim direction)
+  // 7. Smooth camera with directional lookahead (X) and 3-floor vertical centering (Y)
   const aimLook =
     john.alive && john.aiming
       ? Math.cos(john.aimAngle) * params.cameraLookAheadDistance
@@ -293,12 +449,27 @@ export function stepSimulation(
 
   const desiredCamX = clampCameraX(
     john.x + camera.lookAhead,
-    corridor.width,
+    building.floorWidth,
     params.screenWidth,
   );
-  const camAlpha = 1 - Math.exp(-params.cameraSmoothRateX * dt);
-  camera.x += (desiredCamX - camera.x) * camAlpha;
-  camera.x = clampCameraX(camera.x, corridor.width, params.screenWidth);
+  const camAlphaX = 1 - Math.exp(-params.cameraSmoothRateX * dt);
+  camera.x += (desiredCamX - camera.x) * camAlphaX;
+  camera.x = clampCameraX(camera.x, building.floorWidth, params.screenWidth);
+
+  const desiredCamY = clampCameraY(
+    john.y + building.floorHeight * 0.5,
+    building.floorCount,
+    building.floorHeight,
+    params.visibleFloors,
+  );
+  const camAlphaY = 1 - Math.exp(-params.cameraSmoothRateY * dt);
+  camera.y += (desiredCamY - camera.y) * camAlphaY;
+  camera.y = clampCameraY(
+    camera.y,
+    building.floorCount,
+    building.floorHeight,
+    params.visibleFloors,
+  );
 
   // 8. Advance fixed clock
   state.tick += 1;
@@ -306,25 +477,31 @@ export function stepSimulation(
 }
 
 function respawnJohn(state: SimState, params: SimParams): void {
-  const { john, corridor } = state;
+  const { john, building } = state;
   const halfW = params.johnWidth / 2;
-  let respawnX = Math.max(halfW, Math.min(corridor.width - halfW, john.deathX));
-  // Ensure respawn spot is not overlapping an obstacle
-  for (const obs of corridor.obstacles) {
-    if (overlapsHorizontally(respawnX, halfW, obs) && obs.y <= EPS) {
+  const floorIndex = getFloorIndexForY(john.deathY, building);
+  const floor = building.floors[floorIndex];
+  const floorBaseY = floor.baseY;
+
+  let respawnX = Math.max(halfW, Math.min(floor.width - halfW, john.deathX));
+  // Ensure respawn spot is not overlapping an obstacle on that floor
+  for (const obs of floor.obstacles) {
+    if (overlapsHorizontally(respawnX, halfW, obs) && obs.y <= floorBaseY + EPS) {
       const leftOption = obs.x - halfW - 0.01;
       const rightOption = obs.x + obs.width + halfW + 0.01;
       if (leftOption >= halfW) {
         respawnX = leftOption;
-      } else if (rightOption <= corridor.width - halfW) {
+      } else if (rightOption <= floor.width - halfW) {
         respawnX = rightOption;
       }
     }
   }
   john.x = respawnX;
-  john.y = 0;
+  john.y = floorBaseY;
   john.vx = 0;
   john.vy = 0;
+  john.floorIndex = floorIndex;
+  john.onStairId = null;
   john.grounded = true;
   john.standingOnId = 'floor';
   john.jumpElapsed = 0;
@@ -335,6 +512,7 @@ function respawnJohn(state: SimState, params: SimParams): void {
   john.pistolCooldown = 0;
   john.aiming = false;
   john.hitFlashRemaining = 0;
+  state.corridor = corridorForFloor(floor);
   state.events.push({ type: 'respawn', targetId: 'john', x: john.x, y: john.y });
 }
 
@@ -369,7 +547,7 @@ function tryFirePistol(state: SimState, params: SimParams): void {
 }
 
 function stepBullets(state: SimState, dt: number, params: SimParams): void {
-  const { bullets, corridor, john } = state;
+  const { bullets, building, john } = state;
   const halfW = params.johnWidth / 2;
   const survivors: BulletState[] = [];
 
@@ -386,7 +564,9 @@ function stepBullets(state: SimState, dt: number, params: SimParams): void {
       const dx = b.vx / speed;
       const dy = b.vy / speed;
 
-      const geoHit = raycastCorridor(b.x, b.y, dx, dy, distLeft, corridor);
+      const bulletFloor = building.floors[getFloorIndexForY(b.y, building)];
+      const bulletCorridor = corridorForFloor(bulletFloor);
+      const geoHit = raycastCorridor(b.x, b.y, dx, dy, distLeft, bulletCorridor);
       const segLen = geoHit ? geoHit.distance : distLeft;
       const endX = b.x + dx * segLen;
       const endY = b.y + dy * segLen;

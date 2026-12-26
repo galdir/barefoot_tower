@@ -68,16 +68,67 @@ export type SimEvent =
   | { type: 'death'; targetId: string; x: number; y: number }
   | { type: 'respawn'; targetId: string; x: number; y: number };
 
+export interface StairShaft {
+  readonly id: string;
+  /** Center X coordinate in screen-width units */
+  readonly x: number;
+  readonly bottomFloor: number;
+  readonly topFloor: number;
+}
+
+export interface ElevatorAccess {
+  readonly id: string;
+  readonly floorIndex: number;
+  /** Center X coordinate in screen-width units */
+  readonly x: number;
+  readonly width: number;
+}
+
+export interface DuctAccess {
+  readonly id: string;
+  readonly floorIndex: number;
+  /** 0-based destination floor (spec: 1->3, 2->5, 3->1, 4->2, 5->4) */
+  readonly targetFloorIndex: number;
+  /** Center X coordinate of the entrance in screen-width units */
+  readonly x: number;
+  /** Center X coordinate of the ceiling exit on the opposite side of targetFloorIndex */
+  readonly exitX: number;
+  readonly width: number;
+}
+
+export interface FloorState {
+  readonly index: number;
+  readonly width: number;
+  readonly baseY: number;
+  readonly height: number;
+  readonly obstacles: readonly Obstacle[];
+  readonly elevator: ElevatorAccess;
+  readonly duct: DuctAccess;
+  readonly spawnPoints: readonly number[];
+}
+
+export interface BuildingState {
+  readonly floorCount: number;
+  readonly floorWidth: number;
+  readonly floorHeight: number;
+  readonly floors: readonly FloorState[];
+  readonly stairs: readonly StairShaft[];
+}
+
 export interface JohnState {
   /** Horizontal center X in screen-width units */
   x: number;
-  /** Feet height above the floor (0 = floor level, positive = upward) */
+  /** Feet world height in screen-width units (0 = floor 1 slab, floorHeight = floor 2 slab, ...) */
   y: number;
   /** Horizontal velocity (screen widths / s) */
   vx: number;
   /** Vertical velocity (screen widths / s, positive = upward) */
   vy: number;
   facing: Facing;
+  /** Current 0-based floor index (0..4 => Andar 1..5) */
+  floorIndex: number;
+  /** Active stair shaft ID when attached to a stair, otherwise null */
+  onStairId: string | null;
   grounded: boolean;
   /** Which surface John is standing on, if any */
   standingOnId: string | 'floor' | null;
@@ -109,6 +160,8 @@ export interface JohnState {
 export interface CameraState {
   /** Horizontal center of the viewport in world units */
   x: number;
+  /** Vertical center of the viewport in world units */
+  y: number;
   /** Current smoothed lookahead offset */
   lookAhead: number;
 }
@@ -116,6 +169,8 @@ export interface CameraState {
 export interface PlayerInput {
   /** Analog horizontal movement in [-1, 1] */
   moveX: number;
+  /** Analog vertical movement in [-1, 1] (+1 = up, -1 = down) for stairs */
+  moveY?: number;
   /** Jump action (button / Space) */
   jump: boolean;
   /** Whether manual aim is currently held (right joystick drag or LMB hold) */
@@ -131,6 +186,8 @@ export interface PlayerInput {
 export interface CorridorState {
   readonly width: number;
   readonly floorHeight: number;
+  /** World Y of this corridor's floor slab (default 0) */
+  readonly baseY?: number;
   readonly obstacles: readonly Obstacle[];
 }
 
@@ -142,6 +199,7 @@ export interface SimState {
   nextBulletId: number;
   john: JohnState;
   camera: CameraState;
+  building: BuildingState;
   corridor: CorridorState;
   bullets: BulletState[];
   events: SimEvent[];
@@ -149,6 +207,7 @@ export interface SimState {
 
 export const NEUTRAL_INPUT: Readonly<PlayerInput> = Object.freeze({
   moveX: 0,
+  moveY: 0,
   jump: false,
   aimActive: false,
   aimAngle: 0,

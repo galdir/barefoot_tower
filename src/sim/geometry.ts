@@ -123,13 +123,15 @@ export function raycastCorridor(
     }
   };
 
-  // Floor (y = 0)
+  // Floor (y = baseY)
+  const baseY = corridor.baseY ?? 0;
+  const ceilingY = baseY + corridor.floorHeight;
   if (dy < -EPS) {
-    tryHit((0 - oy) / dy, 0, 1, 'floor', 'floor');
+    tryHit((baseY - oy) / dy, 0, 1, 'floor', 'floor');
   }
-  // Ceiling (y = floorHeight)
+  // Ceiling (y = baseY + floorHeight)
   if (dy > EPS) {
-    tryHit((corridor.floorHeight - oy) / dy, 0, -1, 'ceiling', 'ceiling');
+    tryHit((ceilingY - oy) / dy, 0, -1, 'ceiling', 'ceiling');
   }
   // Left wall (x = 0)
   if (dx < -EPS) {

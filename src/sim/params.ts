@@ -12,10 +12,24 @@ export const DEFAULT_SIM_PARAMS = {
   screenWidth: 1,
   /** Corridor length in screen widths (same scale as a standard building floor) */
   corridorWidth: 4,
+  /** Number of standard floors in the building */
+  floorCount: 5,
   /** Vertical extent of one floor in screen-width units (3 floors visible vertically) */
   floorHeight: 0.42,
   /** Number of visible floors in the vertical framing */
   visibleFloors: 3,
+
+  /** Building access X coordinates (clearly separated across 4 screen widths) */
+  stairLeftX: 0.28,
+  stairRightX: 3.72,
+  stairCaptureHalfWidth: 0.08,
+  stairClimbDurationSec: 1.5,
+  elevatorX: 2.0,
+  elevatorWidth: 0.22,
+  ductLeftX: 1.05,
+  ductRightX: 2.95,
+  ductWidth: 0.16,
+  minAccessSeparation: 0.45,
 
   /** John collider dimensions in screen-width units */
   johnWidth: 0.065,
@@ -32,10 +46,11 @@ export const DEFAULT_SIM_PARAMS = {
   /** Camera lookahead smoothing */
   cameraLookAheadDistance: 0.16,
   cameraSmoothRateX: 6,
+  cameraSmoothRateY: 6,
   cameraLookAheadSmoothRate: 4.5,
 
   /** Spawn X position in screen-width units */
-  spawnX: 0.35,
+  spawnX: 0.48,
 
   /** Obstacle sizes (both comfortably jumpable with a single jump) */
   deskWidth: 0.22,

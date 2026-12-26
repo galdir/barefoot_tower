@@ -105,6 +105,11 @@ body,
   color: #ffe07d;
 }
 
+.hud-floor {
+  color: #b7d3ff;
+  font-weight: 700;
+}
+
 .hud-badge {
   padding: 2px 7px;
   border-radius: 6px;
@@ -188,6 +193,17 @@ body,
   height: 2px;
   background: rgba(152, 166, 199, 0.25);
   pointer-events: none;
+}
+
+.joystick-axis::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 2px;
+  height: 64px;
+  transform: translate(-50%, -50%);
+  background: rgba(152, 166, 199, 0.25);
 }
 
 .joystick-thumb {

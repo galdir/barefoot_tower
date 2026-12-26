@@ -48,7 +48,7 @@ export async function mountGame(root: HTMLElement): Promise<void> {
           <button type="submit" class="play-btn" id="play-btn">Jogar</button>
         </form>
         <div class="title-meta">
-          <span>Desktop: A / D, Espaço, mouse mira/atira (botão direito cancela)</span>
+          <span>Desktop: A / D, W / S escadas, Espaço, mouse mira/atira (direito cancela)</span>
           ${supportsFullscreen ? '<button type="button" class="icon-btn" id="title-fs-btn">Tela cheia</button>' : ''}
         </div>
       </section>
@@ -58,13 +58,14 @@ export async function mountGame(root: HTMLElement): Promise<void> {
           <div class="hud-group">
             <span class="hud-name" id="hud-name">John</span>
             <span class="hud-hearts" id="hud-hearts" aria-label="Vida">♥♥♥</span>
+            <span class="hud-badge hud-floor" id="hud-floor" aria-label="Andar atual">Andar 1/5</span>
             <span class="hud-badge hud-ammo" id="hud-ammo" aria-label="Munição da pistola">Pistola ∞</span>
             <span class="hud-badge" id="hud-time">0.0s</span>
           </div>
           <div class="hud-actions">
             ${
               import.meta.env.DEV
-                ? '<button type="button" class="icon-btn" id="dev-debug-btn" title="Alternar FPS e colisões (F3)">Debug</button>'
+                ? '<select class="icon-btn" id="dev-floor-select" aria-label="Andar inicial (dev)" title="Escolher andar de nascimento (apenas dev)"><option value="0">A1</option><option value="1">A2</option><option value="2">A3</option><option value="3">A4</option><option value="4">A5</option></select><button type="button" class="icon-btn" id="dev-debug-btn" title="Alternar FPS e colisões (F3)">Debug</button>'
                 : ''
             }
             ${
@@ -103,6 +104,7 @@ export async function mountGame(root: HTMLElement): Promise<void> {
   const hud = mustGet<HTMLElement>(root, '#hud');
   const hudName = mustGet<HTMLElement>(root, '#hud-name');
   const hudHearts = mustGet<HTMLElement>(root, '#hud-hearts');
+  const hudFloor = mustGet<HTMLElement>(root, '#hud-floor');
   const hudAmmo = mustGet<HTMLElement>(root, '#hud-ammo');
   const hudTime = mustGet<HTMLElement>(root, '#hud-time');
   const viewportFrame = mustGet<HTMLElement>(root, '#viewport-frame');
@@ -114,6 +116,9 @@ export async function mountGame(root: HTMLElement): Promise<void> {
   const jumpBtn = mustGet<HTMLButtonElement>(root, '#jump-btn');
   const devDebugBtn = import.meta.env.DEV
     ? root.querySelector<HTMLButtonElement>('#dev-debug-btn')
+    : null;
+  const devFloorSelect = import.meta.env.DEV
+    ? root.querySelector<HTMLSelectElement>('#dev-floor-select')
     : null;
 
   const input = createInputController();
@@ -191,7 +196,7 @@ export async function mountGame(root: HTMLElement): Promise<void> {
     renderer?.resize(frameW, frameH);
   };
 
-  // Virtual left analog joystick
+  // Virtual left analog joystick (2D: horizontal walk + vertical stair climb)
   let joystickPointerId: number | null = null;
   const maxStickOffsetPx = 28;
 
@@ -199,18 +204,28 @@ export async function mountGame(root: HTMLElement): Promise<void> {
     joystickPointerId = null;
     joystickThumb.classList.remove('dragging');
     joystickThumb.style.transform = 'translate3d(0, 0, 0)';
-    input.setJoystickValue(0);
+    input.setJoystickVector(0, 0);
   };
 
-  const updateJoystickFromPointer = (clientX: number) => {
+  const updateJoystickFromPointer = (clientX: number, clientY: number) => {
     const rect = joystickZone.getBoundingClientRect();
     const centerX = rect.left + rect.width / 2;
+    const centerY = rect.top + rect.height / 2;
     const dx = clientX - centerX;
-    const clamped = Math.max(-maxStickOffsetPx, Math.min(maxStickOffsetPx, dx));
-    const normalized = clamped / maxStickOffsetPx;
-    const value = Math.abs(normalized) < 0.08 ? 0 : normalized;
-    joystickThumb.style.transform = `translate3d(${clamped}px, 0, 0)`;
-    input.setJoystickValue(value);
+    const dy = clientY - centerY;
+    const dist = Math.hypot(dx, dy);
+    const clampedDist = Math.min(maxStickOffsetPx, dist);
+    const ux = dist > 0.001 ? dx / dist : 0;
+    const uy = dist > 0.001 ? dy / dist : 0;
+    const visualX = ux * clampedDist;
+    const visualY = uy * clampedDist;
+
+    const normX = visualX / maxStickOffsetPx;
+    const normY = -visualY / maxStickOffsetPx; // screen Y down -> world Y up
+    const valueX = Math.abs(normX) < 0.08 ? 0 : normX;
+    const valueY = Math.abs(normY) < 0.12 ? 0 : normY;
+    joystickThumb.style.transform = `translate3d(${visualX}px, ${visualY}px, 0)`;
+    input.setJoystickVector(valueX, valueY);
   };
 
   joystickZone.addEventListener('pointerdown', (e) => {
@@ -219,13 +234,13 @@ export async function mountGame(root: HTMLElement): Promise<void> {
     joystickPointerId = e.pointerId;
     joystickZone.setPointerCapture(e.pointerId);
     joystickThumb.classList.add('dragging');
-    updateJoystickFromPointer(e.clientX);
+    updateJoystickFromPointer(e.clientX, e.clientY);
   });
 
   joystickZone.addEventListener('pointermove', (e) => {
     if (e.pointerId !== joystickPointerId) return;
     e.preventDefault();
-    updateJoystickFromPointer(e.clientX);
+    updateJoystickFromPointer(e.clientX, e.clientY);
   });
 
   const endJoystick = (e: PointerEvent) => {
@@ -343,11 +358,11 @@ export async function mountGame(root: HTMLElement): Promise<void> {
     const rect = viewportFrame.getBoundingClientRect();
     const ppu = rect.width / DEFAULT_SIM_PARAMS.screenWidth;
     const camLeft = sim.camera.x - DEFAULT_SIM_PARAMS.screenWidth / 2;
-    const activeFloorRow = Math.floor(DEFAULT_SIM_PARAMS.visibleFloors / 2);
-    const activeFloorY = (activeFloorRow + 1) * DEFAULT_SIM_PARAMS.floorHeight * ppu;
+    const viewWorldH = DEFAULT_SIM_PARAMS.visibleFloors * DEFAULT_SIM_PARAMS.floorHeight;
+    const camTop = sim.camera.y + viewWorldH / 2;
     const muzzle = getMuzzlePosition(sim.john, DEFAULT_SIM_PARAMS);
     const muzzleScreenX = rect.left + (muzzle.x - camLeft) * ppu;
-    const muzzleScreenY = rect.top + activeFloorY - muzzle.y * ppu;
+    const muzzleScreenY = rect.top + (camTop - muzzle.y) * ppu;
     return Math.atan2(-(clientY - muzzleScreenY), clientX - muzzleScreenX);
   };
 
@@ -422,6 +437,13 @@ export async function mountGame(root: HTMLElement): Promise<void> {
 
   if (import.meta.env.DEV) {
     devDebugBtn?.addEventListener('click', toggleDebug);
+    devFloorSelect?.addEventListener('change', () => {
+      const selectedFloor = Number.parseInt(devFloorSelect.value, 10);
+      if (Number.isFinite(selectedFloor)) {
+        sim = createSimulation(DEFAULT_SEED, { spawnFloor: selectedFloor });
+        resetClockBaseline(clock, null);
+      }
+    });
     window.addEventListener('keydown', (e) => {
       if (e.code === 'F3') {
         e.preventDefault();
@@ -460,6 +482,8 @@ export async function mountGame(root: HTMLElement): Promise<void> {
     const emptyHearts = '♡'.repeat(Math.max(0, sim.john.maxHp - sim.john.hp));
     hudHearts.textContent = fullHearts + emptyHearts;
     hudHearts.dataset.hp = String(sim.john.hp);
+    hudFloor.textContent = `Andar ${sim.john.floorIndex + 1}/${sim.building.floorCount}`;
+    hudFloor.dataset.floor = String(sim.john.floorIndex + 1);
     hudAmmo.textContent = 'Pistola ∞';
     hudTime.textContent = `${sim.time.toFixed(1)}s`;
 

@@ -1,5 +1,6 @@
 import { Application, Container, Graphics, Text, TextStyle } from 'pixi.js';
 import {
+  DEFAULT_SIM_PARAMS,
   computePistolTrajectory,
   getMuzzlePosition,
   type Obstacle,
@@ -58,12 +59,28 @@ export async function createGameRenderer(
   app.stage.addChild(debugLayer);
 
   const backdropGfx = new Graphics();
+  const accessesGfx = new Graphics();
   const obstaclesGfx = new Graphics();
   const predictionGfx = new Graphics();
   const johnGfx = new Graphics();
   const bulletsGfx = new Graphics();
   const fxGfx = new Graphics();
   const dimOverlayGfx = new Graphics();
+  const floorLabels: Text[] = [];
+  for (let i = 0; i < DEFAULT_SIM_PARAMS.floorCount; i += 1) {
+    const label = new Text({
+      text: `ANDAR ${i + 1}`,
+      style: new TextStyle({
+        fontFamily: 'system-ui, sans-serif',
+        fontSize: 11,
+        fontWeight: '700',
+        fill: 0x9ab0de,
+        letterSpacing: 1,
+      }),
+    });
+    label.alpha = 0.55;
+    floorLabels.push(label);
+  }
   const respawnText = new Text({
     text: '',
     style: new TextStyle({
@@ -78,6 +95,8 @@ export async function createGameRenderer(
   respawnText.visible = false;
   worldLayer.addChild(
     backdropGfx,
+    accessesGfx,
+    ...floorLabels,
     obstaclesGfx,
     predictionGfx,
     johnGfx,
@@ -173,16 +192,28 @@ export async function createGameRenderer(
 
   const render = (state: SimState, activeParams: SimParams, debug: DebugRenderInfo | null) => {
     const ppu = viewW / activeParams.screenWidth;
-    const floorH = activeParams.floorHeight;
     const camLeft = state.camera.x - activeParams.screenWidth / 2;
+    const viewWorldH = (activeParams.visibleFloors * activeParams.floorHeight);
+    const camTop = state.camera.y + viewWorldH / 2;
 
     const toScreenX = (worldX: number) => (worldX - camLeft) * ppu;
-    const activeFloorRow = Math.floor(activeParams.visibleFloors / 2);
-    const activeFloorY = (activeFloorRow + 1) * floorH * ppu;
-    const toScreenY = (worldY: number) => activeFloorY - worldY * ppu;
+    const toScreenY = (worldY: number) => (camTop - worldY) * ppu;
 
-    drawBackdrop(backdropGfx, dimOverlayGfx, state, activeParams, viewW, viewH, ppu, toScreenX);
-    drawObstacles(obstaclesGfx, state.corridor.obstacles, ppu, toScreenX, toScreenY);
+    drawBackdrop(
+      backdropGfx,
+      accessesGfx,
+      dimOverlayGfx,
+      floorLabels,
+      state,
+      activeParams,
+      viewW,
+      viewH,
+      ppu,
+      toScreenX,
+      toScreenY,
+    );
+    const visibleObstacles = state.building.floors.flatMap((f) => f.obstacles);
+    drawObstacles(obstaclesGfx, visibleObstacles, ppu, toScreenX, toScreenY);
     drawPrediction(predictionGfx, state, activeParams, ppu, toScreenX, toScreenY);
     drawJohn(johnGfx, respawnText, state, activeParams, ppu, toScreenX, toScreenY);
     drawBullets(bulletsGfx, state, ppu, toScreenX, toScreenY);
@@ -205,29 +236,38 @@ export async function createGameRenderer(
 
 function drawBackdrop(
   gfx: Graphics,
+  accessesGfx: Graphics,
   dimGfx: Graphics,
+  floorLabels: Text[],
   state: SimState,
-  params: SimParams,
+  _params: SimParams,
   viewW: number,
   viewH: number,
   ppu: number,
   toScreenX: (x: number) => number,
+  toScreenY: (y: number) => number,
 ) {
   gfx.clear();
+  accessesGfx.clear();
   dimGfx.clear();
 
-  const floorH = params.floorHeight;
+  const { building, john } = state;
+  const floorH = building.floorHeight;
   const floorPx = floorH * ppu;
   const corridorLeftPx = toScreenX(0);
-  const corridorRightPx = toScreenX(state.corridor.width);
+  const corridorRightPx = toScreenX(building.floorWidth);
   const corridorW = corridorRightPx - corridorLeftPx;
 
-  const activeFloorRow = Math.floor(params.visibleFloors / 2);
-
-  // Draw visible floors with the active floor centered
-  for (let row = 0; row < params.visibleFloors; row += 1) {
-    const yTop = row * floorPx;
-    const isActive = row === activeFloorRow;
+  // Draw all 5 building floors (clipped naturally by the 3-floor viewport)
+  for (const floor of building.floors) {
+    const yTop = toScreenY(floor.baseY + floor.height);
+    const yBottom = toScreenY(floor.baseY);
+    if (yBottom < -20 || yTop > viewH + 20) {
+      const label = floorLabels[floor.index];
+      if (label) label.visible = false;
+      continue;
+    }
+    const isActive = floor.index === john.floorIndex;
 
     // Back interior wall (night office tone)
     gfx.rect(0, yTop, viewW, floorPx).fill(isActive ? 0x1e263b : 0x151b2b);
@@ -242,7 +282,7 @@ function drawBackdrop(
     const winW = 0.24 * ppu;
     const winH = floorPx * 0.42;
     const winY = yTop + floorPx * 0.16;
-    for (let wx = 0.22; wx < state.corridor.width - 0.1; wx += windowSpacing) {
+    for (let wx = 0.22; wx < building.floorWidth - 0.1; wx += windowSpacing) {
       const sx = toScreenX(wx);
       if (sx + winW < 0 || sx > viewW) continue;
       gfx.rect(sx, winY, winW, winH).fill(0x0c1428);
@@ -259,7 +299,7 @@ function drawBackdrop(
     }
 
     // Ceiling fluorescent strip (active floor brighter)
-    for (let lx = 0.35; lx < state.corridor.width; lx += 0.7) {
+    for (let lx = 0.35; lx < building.floorWidth; lx += 0.7) {
       const sx = toScreenX(lx);
       const lw = 0.18 * ppu;
       if (sx + lw < 0 || sx > viewW) continue;
@@ -267,16 +307,104 @@ function drawBackdrop(
     }
 
     // Vertical structural pillar lines every 1 screen width for clear spatial reference
-    for (let px = 0; px <= state.corridor.width; px += 1) {
+    for (let px = 0; px <= building.floorWidth; px += 1) {
       const sx = toScreenX(px);
       if (sx < -20 || sx > viewW + 20) continue;
       gfx.rect(sx - 4, yTop, 8, floorPx).fill(isActive ? 0x2b344d : 0x1b2236);
     }
 
-    // Floor slab
+    // Central reserved elevator door
+    const elev = floor.elevator;
+    const elevW = elev.width * ppu;
+    const elevH = floorPx * 0.66;
+    const elevX = toScreenX(elev.x - elev.width / 2);
     const slabH = Math.max(8, floorPx * 0.08);
-    gfx.rect(0, yTop + floorPx - slabH, viewW, slabH).fill(0x3a435a);
-    gfx.rect(0, yTop + floorPx - slabH, viewW, 3).fill(isActive ? 0x7381a3 : 0x45506b);
+    const elevY = yBottom - slabH - elevH;
+    accessesGfx.rect(elevX - 4, elevY - 8, elevW + 8, elevH + 8).fill(0x28324a);
+    accessesGfx.rect(elevX, elevY, elevW, elevH).fill(0x41506b);
+    accessesGfx.rect(elevX, elevY, elevW, elevH).stroke({ color: 0x8ea4c9, width: 1.5 });
+    accessesGfx.moveTo(elevX + elevW / 2, elevY).lineTo(elevX + elevW / 2, elevY + elevH).stroke({
+      color: 0x1e293b,
+      width: 2,
+    });
+    // Small elevator call indicator light
+    accessesGfx.circle(elevX + elevW / 2, elevY - 4, 2.5).fill(0xf5b942);
+
+    // Alternating duct entrance grate (wall/floor level) and ceiling exit vent
+    const duct = floor.duct;
+    const ductW = duct.width * ppu;
+    const ductH = floorPx * 0.28;
+    const ductX = toScreenX(duct.x - duct.width / 2);
+    const ductY = yBottom - slabH - ductH - 4;
+    accessesGfx.rect(ductX, ductY, ductW, ductH).fill(0x1f2a3d);
+    accessesGfx.rect(ductX, ductY, ductW, ductH).stroke({ color: 0x6780a6, width: 1.5 });
+    for (let gy = ductY + 5; gy < ductY + ductH - 3; gy += 6) {
+      accessesGfx.moveTo(ductX + 3, gy).lineTo(ductX + ductW - 3, gy).stroke({
+        color: 0x88a4cc,
+        width: 1.5,
+      });
+    }
+
+    // Ceiling exit vent on the opposite side
+    const exitX = toScreenX(duct.exitX - duct.width / 2);
+    const exitH = 10;
+    accessesGfx.rect(exitX, yTop + 2, ductW, exitH).fill(0x1c2536);
+    accessesGfx.rect(exitX, yTop + 2, ductW, exitH).stroke({ color: 0x5c7399, width: 1.5 });
+
+    // Floor slab
+    gfx.rect(0, yBottom - slabH, viewW, slabH).fill(0x3a435a);
+    gfx.rect(0, yBottom - slabH, viewW, 3).fill(isActive ? 0x7381a3 : 0x45506b);
+
+    // Subtle floor label on the wall
+    const label = floorLabels[floor.index];
+    if (label) {
+      label.visible = true;
+      label.x = Math.max(10, Math.min(viewW - 64, toScreenX(0.46)));
+      label.y = yTop + 12;
+      label.alpha = isActive ? 0.9 : 0.4;
+      label.style.fill = isActive ? 0xffd166 : 0x8ea4c9;
+    }
+
+    // Subtle dimming on adjacent (non-active) floors
+    if (!isActive) {
+      dimGfx.rect(0, yTop, viewW, floorPx).fill({ color: 0x050814, alpha: 0.42 });
+    }
+  }
+
+  // Draw stairs shafts spanning all 5 floors near both ends
+  const ladderHalfW = 0.048 * ppu;
+  const rungSpacingPx = Math.max(10, floorPx / 8);
+  for (const stair of building.stairs) {
+    const sx = toScreenX(stair.x);
+    if (sx + ladderHalfW < -20 || sx - ladderHalfW > viewW + 20) continue;
+    const topY = toScreenY(stair.topFloor * floorH);
+    const botY = toScreenY(stair.bottomFloor * floorH);
+    const isClimbingHere = john.onStairId === stair.id;
+    const railColor = isClimbingHere ? 0xffd166 : 0xa5b4cf;
+    const rungColor = isClimbingHere ? 0xf5b942 : 0x6f82a3;
+
+    // Slight shaft backing
+    accessesGfx
+      .rect(sx - ladderHalfW - 4, topY, (ladderHalfW + 4) * 2, botY - topY)
+      .fill({ color: 0x0a1020, alpha: 0.45 });
+
+    // Side rails
+    accessesGfx.moveTo(sx - ladderHalfW, topY).lineTo(sx - ladderHalfW, botY).stroke({
+      color: railColor,
+      width: 3,
+    });
+    accessesGfx.moveTo(sx + ladderHalfW, topY).lineTo(sx + ladderHalfW, botY).stroke({
+      color: railColor,
+      width: 3,
+    });
+
+    // Horizontal rungs
+    for (let ry = botY - rungSpacingPx * 0.5; ry > topY + 2; ry -= rungSpacingPx) {
+      accessesGfx.moveTo(sx - ladderHalfW, ry).lineTo(sx + ladderHalfW, ry).stroke({
+        color: rungColor,
+        width: 2,
+      });
+    }
   }
 
   // Corridor boundary walls (left and right exterior concrete walls)
@@ -285,14 +413,6 @@ function drawBackdrop(
   gfx.rect(corridorLeftPx - 3, 0, 3, viewH).fill(0x637194);
   gfx.rect(corridorRightPx, 0, wallW, viewH).fill(0x2e3548);
   gfx.rect(corridorRightPx, 0, 3, viewH).fill(0x637194);
-
-  // Subtle dimming on upper and lower floors to keep active floor clearly focused
-  for (let row = 0; row < params.visibleFloors; row += 1) {
-    if (row === activeFloorRow) continue;
-    const yTop = row * floorPx;
-    const h = row === params.visibleFloors - 1 ? viewH - yTop : floorPx;
-    dimGfx.rect(0, yTop, viewW, h).fill({ color: 0x050814, alpha: 0.48 });
-  }
 }
 
 function drawObstacles(
@@ -507,13 +627,16 @@ function drawJohn(
   const h = params.johnHeight * ppu;
   const dir = john.aiming ? (Math.cos(john.aimAngle) >= 0 ? 1 : -1) : john.facing;
 
-  // Ground shadow directly beneath John
-  const shadowScale = Math.max(0.4, 1 - john.y / (params.johnHeight * 2.2));
-  const shadowY = toScreenY(0);
-  gfx.ellipse(cx, shadowY + 2, w * 0.55 * shadowScale, Math.max(2, w * 0.14 * shadowScale)).fill({
-    color: 0x000000,
-    alpha: 0.35 * shadowScale,
-  });
+  // Ground shadow directly beneath John (hidden when climbing mid-stair)
+  if (!john.onStairId) {
+    const floorBaseY = john.floorIndex * state.building.floorHeight;
+    const shadowScale = Math.max(0.4, 1 - (john.y - floorBaseY) / (params.johnHeight * 2.2));
+    const shadowY = toScreenY(floorBaseY);
+    gfx.ellipse(cx, shadowY + 2, w * 0.55 * shadowScale, Math.max(2, w * 0.14 * shadowScale)).fill({
+      color: 0x000000,
+      alpha: 0.35 * shadowScale,
+    });
+  }
 
   // Walk cycle stride
   const isMoving = Math.abs(john.vx) > 0.02;
@@ -638,7 +761,7 @@ function drawDebugOverlay(
 
   text.text =
     `FPS ${debug.fps.toFixed(0)} | tick ${state.tick} | t ${state.time.toFixed(2)}s\n` +
-    `x ${state.john.x.toFixed(3)} y ${state.john.y.toFixed(3)} | ` +
-    `${state.john.grounded ? state.john.standingOnId : 'air'}\n` +
-    `cam ${state.camera.x.toFixed(3)} (+${state.camera.lookAhead.toFixed(3)})`;
+    `A${state.john.floorIndex + 1} x ${state.john.x.toFixed(3)} y ${state.john.y.toFixed(3)} | ` +
+    `${state.john.onStairId ?? (state.john.grounded ? state.john.standingOnId : 'air')}\n` +
+    `cam ${state.camera.x.toFixed(2)},${state.camera.y.toFixed(2)} (+${state.camera.lookAhead.toFixed(2)})`;
 }
