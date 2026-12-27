@@ -3,6 +3,7 @@ import {
   DEFAULT_SIM_PARAMS,
   computePistolTrajectory,
   getMuzzlePosition,
+  getTerroristMuzzle,
   type Obstacle,
   type SimEvent,
   type SimParams,
@@ -62,6 +63,7 @@ export async function createGameRenderer(
   const accessesGfx = new Graphics();
   const obstaclesGfx = new Graphics();
   const predictionGfx = new Graphics();
+  const terroristsGfx = new Graphics();
   const johnGfx = new Graphics();
   const bulletsGfx = new Graphics();
   const fxGfx = new Graphics();
@@ -99,6 +101,7 @@ export async function createGameRenderer(
     ...floorLabels,
     obstaclesGfx,
     predictionGfx,
+    terroristsGfx,
     johnGfx,
     bulletsGfx,
     fxGfx,
@@ -215,6 +218,7 @@ export async function createGameRenderer(
     const visibleObstacles = state.building.floors.flatMap((f) => f.obstacles);
     drawObstacles(obstaclesGfx, visibleObstacles, ppu, toScreenX, toScreenY);
     drawPrediction(predictionGfx, state, activeParams, ppu, toScreenX, toScreenY);
+    drawTerrorists(terroristsGfx, state, activeParams, ppu, toScreenX, toScreenY);
     drawJohn(johnGfx, respawnText, state, activeParams, ppu, toScreenX, toScreenY);
     drawBullets(bulletsGfx, state, ppu, toScreenX, toScreenY);
     drawFx(fxGfx, sparks, state, viewW, viewH, ppu, toScreenX, toScreenY);
@@ -722,6 +726,104 @@ function drawJohn(
   }
 }
 
+function drawTerrorists(
+  gfx: Graphics,
+  state: SimState,
+  params: SimParams,
+  ppu: number,
+  toScreenX: (x: number) => number,
+  toScreenY: (y: number) => number,
+) {
+  gfx.clear();
+  const w = params.johnWidth * ppu;
+  const h = params.johnHeight * ppu;
+
+  for (const t of state.terrorists) {
+    if (!t.alive) continue;
+    const cx = toScreenX(t.x);
+    const feetY = toScreenY(t.y);
+    const viewW = params.screenWidth * ppu;
+    if (cx < -w * 2 || cx > viewW + w * 2) continue;
+    const dir = t.facing;
+    const hurt = t.hitFlashRemaining > 0;
+
+    // Ground shadow
+    gfx.ellipse(cx, feetY + 2, w * 0.52, Math.max(2, w * 0.13)).fill({
+      color: 0x000000,
+      alpha: 0.32,
+    });
+
+    const isMoving = Math.abs(t.vx) > 0.02;
+    const stride = isMoving ? Math.sin(state.time * (t.mode === 'chase' ? 14 : 9) + t.x * 5) * w * 0.22 : 0;
+
+    // Distinct dark tactical outfit & boots (unlike barefoot white-tank-top John)
+    const jacket = hurt ? 0xff6b78 : t.mode === 'chase' ? 0x5c2c35 : 0x3b4252;
+    const jacketShade = hurt ? 0xd94452 : t.mode === 'chase' ? 0x3f1d24 : 0x2a303c;
+    const pants = 0x1e2430;
+    const boots = 0x11151d;
+    const skin = hurt ? 0xffa6ad : 0xd9a786;
+
+    const legW = w * 0.28;
+    const legTop = feetY - h * 0.42;
+    const bootH = Math.max(3, h * 0.09);
+    const bootW = w * 0.36;
+
+    // Back leg + boot
+    const backLegX = cx - stride - legW / 2;
+    gfx.rect(backLegX, legTop, legW, h * 0.34).fill(0x161b24);
+    gfx.rect(backLegX + (dir > 0 ? 0 : legW - bootW), feetY - bootH, bootW, bootH).fill(boots);
+
+    // Front leg + boot
+    const frontLegX = cx + stride - legW / 2;
+    gfx.rect(frontLegX, legTop, legW, h * 0.34).fill(pants);
+    gfx.rect(frontLegX + (dir > 0 ? 0 : legW - bootW), feetY - bootH, bootW, bootH).fill(boots);
+
+    // Torso (dark tactical jacket)
+    const torsoW = w * 0.74;
+    const torsoH = h * 0.36;
+    const torsoX = cx - torsoW / 2;
+    const torsoY = feetY - h * 0.76;
+    gfx.rect(torsoX, torsoY, torsoW, torsoH).fill(jacket);
+    gfx.rect(torsoX + (dir > 0 ? 0 : torsoW * 0.68), torsoY, torsoW * 0.32, torsoH).fill(jacketShade);
+
+    // Weapon arm & pistol
+    const muzzle = getTerroristMuzzle(t, params);
+    const muzzleX = toScreenX(muzzle.x);
+    const muzzleY = toScreenY(muzzle.y);
+    const armLen = w * 0.4;
+    const gunLen = w * 0.46;
+    gfx
+      .moveTo(muzzleX, muzzleY)
+      .lineTo(muzzleX + dir * armLen, muzzleY)
+      .stroke({ color: jacket, width: Math.max(3, w * 0.16) });
+    gfx
+      .moveTo(muzzleX + dir * armLen, muzzleY)
+      .lineTo(muzzleX + dir * (armLen + gunLen), muzzleY)
+      .stroke({ color: 0xaab4c4, width: Math.max(2.5, w * 0.11) });
+
+    // Head with dark balaclava/cap silhouette
+    const headW = w * 0.56;
+    const headH = h * 0.24;
+    const headX = cx - headW / 2;
+    const headY = torsoY - headH;
+    gfx.rect(headX, headY, headW, headH).fill(skin);
+    gfx.rect(headX - 1, headY - 2, headW + 2, headH * 0.45).fill(0x232936);
+
+    const eyeX = dir > 0 ? headX + headW * 0.65 : headX + headW * 0.18;
+    gfx.rect(eyeX, headY + headH * 0.52, Math.max(2, headW * 0.16), Math.max(2, headH * 0.15)).fill(
+      t.mode === 'chase' ? 0xff4d5a : 0x11151d,
+    );
+
+    // Subtle windup indicator flash at muzzle right before firing (no health bars)
+    if (t.windingUp) {
+      gfx.circle(muzzleX + dir * (armLen + gunLen), muzzleY, Math.max(2.5, w * 0.12)).fill({
+        color: 0xffd166,
+        alpha: 0.75,
+      });
+    }
+  }
+}
+
 function drawDebugOverlay(
   gfx: Graphics,
   text: Text,
@@ -752,6 +854,38 @@ function drawDebugOverlay(
     width: 1.5,
   });
 
+  // Dev-only terrorist colliders and 90° / 0.75-screen-width vision cones
+  const halfConeRad = ((params.terroristVisionConeDeg * 0.5) * Math.PI) / 180;
+  const coneRadiusPx = params.terroristVisionRange * ppu;
+  for (const t of state.terrorists) {
+    if (!t.alive) continue;
+    const tx = toScreenX(t.x - params.johnWidth / 2);
+    const ty = toScreenY(t.y + params.johnHeight);
+    gfx.rect(tx, ty, params.johnWidth * ppu, params.johnHeight * ppu).stroke({
+      color: t.mode === 'chase' ? 0xff4d5a : t.mode === 'investigate' ? 0xffd166 : 0x6ea8fe,
+      width: 1.2,
+    });
+    const muzzle = getTerroristMuzzle(t, params);
+    const mx = toScreenX(muzzle.x);
+    const my = toScreenY(muzzle.y);
+    const baseAngle = t.facing > 0 ? 0 : Math.PI;
+    const coneColor = t.mode === 'chase' ? 0xff4d5a : 0xffd166;
+    gfx
+      .moveTo(mx, my)
+      .lineTo(mx + Math.cos(baseAngle - halfConeRad) * coneRadiusPx, my + Math.sin(baseAngle - halfConeRad) * coneRadiusPx)
+      .arc(mx, my, coneRadiusPx, baseAngle - halfConeRad, baseAngle + halfConeRad)
+      .lineTo(mx, my)
+      .fill({ color: coneColor, alpha: 0.1 });
+    gfx
+      .moveTo(mx, my)
+      .lineTo(mx + Math.cos(baseAngle - halfConeRad) * coneRadiusPx, my + Math.sin(baseAngle - halfConeRad) * coneRadiusPx)
+      .stroke({ color: coneColor, width: 1, alpha: 0.45 });
+    gfx
+      .moveTo(mx, my)
+      .lineTo(mx + Math.cos(baseAngle + halfConeRad) * coneRadiusPx, my + Math.sin(baseAngle + halfConeRad) * coneRadiusPx)
+      .stroke({ color: coneColor, width: 1, alpha: 0.45 });
+  }
+
   // Camera center & lookahead line
   const camCenterPx = toScreenX(state.camera.x);
   gfx.moveTo(camCenterPx, 0).lineTo(camCenterPx, 3 * params.floorHeight * ppu).stroke({
@@ -759,8 +893,9 @@ function drawDebugOverlay(
     width: 1,
   });
 
+  const aliveTerrorists = state.terrorists.filter((t) => t.alive).length;
   text.text =
-    `FPS ${debug.fps.toFixed(0)} | tick ${state.tick} | t ${state.time.toFixed(2)}s\n` +
+    `FPS ${debug.fps.toFixed(0)} | tick ${state.tick} | t ${state.time.toFixed(2)}s | T ${aliveTerrorists}/${state.terrorists.length}\n` +
     `A${state.john.floorIndex + 1} x ${state.john.x.toFixed(3)} y ${state.john.y.toFixed(3)} | ` +
     `${state.john.onStairId ?? (state.john.grounded ? state.john.standingOnId : 'air')}\n` +
     `cam ${state.camera.x.toFixed(2)},${state.camera.y.toFixed(2)} (+${state.camera.lookAhead.toFixed(2)})`;

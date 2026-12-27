@@ -7,11 +7,18 @@ import {
 } from './geometry.js';
 import { DEFAULT_SIM_PARAMS, deriveJumpKinematics, type SimParams } from './params.js';
 import { normalizeSeed } from './rng.js';
+import {
+  TIMER_EPS,
+  corridorForFloor,
+  createTerrorists,
+  decrementTimer,
+  emitNoise,
+  pickJohnRespawnPoint,
+  stepTerrorists,
+} from './terrorists.js';
 import type {
   BuildingState,
   BulletState,
-  CorridorState,
-  FloorState,
   Obstacle,
   PlayerInput,
   SimState,
@@ -19,7 +26,6 @@ import type {
 } from './types.js';
 
 const EPS = 1e-6;
-const TIMER_EPS = 1e-7;
 const STAIR_INPUT_DEADZONE = 0.15;
 const STAIR_FLOOR_DETACH_TOL = 0.025;
 
@@ -69,15 +75,6 @@ function getActiveFloorIndexForJohn(y: number, building: BuildingState): number 
   return Math.max(0, Math.min(building.floorCount - 1, raw));
 }
 
-function corridorForFloor(floor: FloorState): CorridorState {
-  return {
-    width: floor.width,
-    floorHeight: floor.height,
-    baseY: floor.baseY,
-    obstacles: floor.obstacles,
-  };
-}
-
 function findStairAtX(building: BuildingState, x: number, captureHalfWidth: number): StairShaft | null {
   for (const stair of building.stairs) {
     if (Math.abs(x - stair.x) <= captureHalfWidth) {
@@ -112,7 +109,7 @@ export function createSimulation(seed: number, options?: SimulationOptions): Sim
     params.visibleFloors,
   );
 
-  return {
+  const initialState: SimState = {
     seed: normalizedSeed,
     rngState: normalizedSeed,
     tick: 0,
@@ -142,6 +139,7 @@ export function createSimulation(seed: number, options?: SimulationOptions): Sim
       deathX: spawnX,
       deathY: spawnY,
     },
+    terrorists: [],
     camera: {
       x: initialCamX,
       y: initialCamY,
@@ -150,8 +148,11 @@ export function createSimulation(seed: number, options?: SimulationOptions): Sim
     building,
     corridor: corridorForFloor(spawnFloor),
     bullets: [],
+    pendingNoises: [],
     events: [],
   };
+  initialState.terrorists = createTerrorists(initialState, params, params.terroristCount);
+  return initialState;
 }
 
 function clampMoveInput(moveX: number): number {
@@ -178,12 +179,6 @@ function overlapsVertically(
 function findObstacleById(obstacles: readonly Obstacle[], id: string | 'floor' | null): Obstacle | undefined {
   if (!id || id === 'floor') return undefined;
   return obstacles.find((o) => o.id === id);
-}
-
-function decrementTimer(value: number, dt: number): number {
-  if (value <= 0) return 0;
-  const next = Math.max(0, value - dt);
-  return next < TIMER_EPS ? 0 : next;
 }
 
 function detachFromStair(john: SimState['john'], floorY: number, floorIndex: number): void {
@@ -430,8 +425,11 @@ export function stepSimulation(
     }
   }
 
-  // 6. Advance active projectiles (survive shooter death during survival phase)
+  // 6. Advance active projectiles first (allows simultaneous deaths & posthumous kills)
   stepBullets(state, dt, params);
+
+  // 6b. Advance terrorists (patrol, perception, hearing, combat, and respawns)
+  stepTerrorists(state, dt, params);
 
   // 7. Smooth camera with directional lookahead (X) and 3-floor vertical centering (Y)
   const aimLook =
@@ -478,29 +476,14 @@ export function stepSimulation(
 
 function respawnJohn(state: SimState, params: SimParams): void {
   const { john, building } = state;
-  const halfW = params.johnWidth / 2;
-  const floorIndex = getFloorIndexForY(john.deathY, building);
-  const floor = building.floors[floorIndex];
-  const floorBaseY = floor.baseY;
+  const spot = pickJohnRespawnPoint(state, params);
+  const floor = building.floors[spot.floorIndex];
 
-  let respawnX = Math.max(halfW, Math.min(floor.width - halfW, john.deathX));
-  // Ensure respawn spot is not overlapping an obstacle on that floor
-  for (const obs of floor.obstacles) {
-    if (overlapsHorizontally(respawnX, halfW, obs) && obs.y <= floorBaseY + EPS) {
-      const leftOption = obs.x - halfW - 0.01;
-      const rightOption = obs.x + obs.width + halfW + 0.01;
-      if (leftOption >= halfW) {
-        respawnX = leftOption;
-      } else if (rightOption <= floor.width - halfW) {
-        respawnX = rightOption;
-      }
-    }
-  }
-  john.x = respawnX;
-  john.y = floorBaseY;
+  john.x = spot.x;
+  john.y = spot.y;
   john.vx = 0;
   john.vy = 0;
-  john.floorIndex = floorIndex;
+  john.floorIndex = spot.floorIndex;
   john.onStairId = null;
   john.grounded = true;
   john.standingOnId = 'floor';
@@ -544,12 +527,16 @@ function tryFirePistol(state: SimState, params: SimParams): void {
   };
   state.bullets.push(bullet);
   state.events.push({ type: 'shot', ownerId: 'john', x: muzzleX, y: muzzleY, angle });
+  emitNoise(state, 'pistol', john.floorIndex, muzzleX);
 }
 
 function stepBullets(state: SimState, dt: number, params: SimParams): void {
-  const { bullets, building, john } = state;
+  const { bullets, building, john, terrorists } = state;
   const halfW = params.johnWidth / 2;
   const survivors: BulletState[] = [];
+  // Collect deaths that happen in this tick so simultaneous hits resolve fairly
+  const deadJohnPending = { hit: false, x: 0, y: 0 };
+  const deadTerroristsPending = new Set<string>();
 
   for (const b of bullets) {
     let distLeft = Math.min(Math.hypot(b.vx, b.vy) * dt, b.remainingRange);
@@ -571,32 +558,66 @@ function stepBullets(state: SimState, dt: number, params: SimParams): void {
       const endX = b.x + dx * segLen;
       const endY = b.y + dy * segLen;
 
-      // Check character hit along this sub-segment (only John exists in this milestone slice)
-      let hitJohn = false;
-      if (john.alive && (b.ownerId !== 'john' || b.hasReflected)) {
+      // Find the earliest character hit along this sub-segment (John or any living terrorist)
+      type HitCandidate = {
+        kind: 'john' | 'terrorist';
+        t: number;
+        x: number;
+        y: number;
+        terroristIdx: number;
+      };
+      let bestHit: HitCandidate | null = null;
+
+      const checkTarget = (
+        kind: 'john' | 'terrorist',
+        targetX: number,
+        targetY: number,
+        terroristIdx: number,
+        currentBest: HitCandidate | null,
+      ): HitCandidate | null => {
         const t = segmentIntersectsAabb(
           b.x,
           b.y,
           endX,
           endY,
-          john.x - halfW,
-          john.y,
-          john.x + halfW,
-          john.y + params.johnHeight,
+          targetX - halfW,
+          targetY,
+          targetX + halfW,
+          targetY + params.johnHeight,
         );
-        if (t !== null) {
-          const hx = b.x + (endX - b.x) * t;
-          const hy = b.y + (endY - b.y) * t;
-          hitJohn = true;
-          alive = false;
+        if (t !== null && (!currentBest || t < currentBest.t)) {
+          return {
+            kind,
+            t,
+            x: b.x + (endX - b.x) * t,
+            y: b.y + (endY - b.y) * t,
+            terroristIdx,
+          };
+        }
+        return currentBest;
+      };
 
+      if (john.alive && (b.ownerId !== 'john' || b.hasReflected)) {
+        bestHit = checkTarget('john', john.x, john.y, -1, bestHit);
+      }
+
+      for (let i = 0; i < terrorists.length; i += 1) {
+        const terr = terrorists[i];
+        if (!terr.alive) continue;
+        if (b.ownerId === terr.id && !b.hasReflected) continue;
+        bestHit = checkTarget('terrorist', terr.x, terr.y, i, bestHit);
+      }
+
+      if (bestHit) {
+        alive = false;
+        if (bestHit.kind === 'john') {
           if (john.spawnProtectionRemaining > TIMER_EPS) {
             state.events.push({
               type: 'hit',
               targetId: 'john',
               ownerId: b.ownerId,
-              x: hx,
-              y: hy,
+              x: bestHit.x,
+              y: bestHit.y,
               damage: 0,
               blockedByProtection: true,
             });
@@ -607,26 +628,36 @@ function stepBullets(state: SimState, dt: number, params: SimParams): void {
               type: 'hit',
               targetId: 'john',
               ownerId: b.ownerId,
-              x: hx,
-              y: hy,
+              x: bestHit.x,
+              y: bestHit.y,
               damage: 1,
               blockedByProtection: false,
             });
-            if (john.hp === 0) {
-              john.alive = false;
-              john.aiming = false;
-              john.vx = 0;
-              john.vy = 0;
-              john.respawnRemaining = params.respawnDelaySec;
-              john.deathX = john.x;
-              john.deathY = john.y;
-              state.events.push({ type: 'death', targetId: 'john', x: john.x, y: john.y });
+            if (john.hp === 0 && !deadJohnPending.hit) {
+              deadJohnPending.hit = true;
+              deadJohnPending.x = john.x;
+              deadJohnPending.y = john.y;
             }
           }
+        } else {
+          const terr = terrorists[bestHit.terroristIdx];
+          terr.hp = Math.max(0, terr.hp - 1);
+          terr.hitFlashRemaining = params.hitFlashSec;
+          state.events.push({
+            type: 'hit',
+            targetId: terr.id,
+            ownerId: b.ownerId,
+            x: bestHit.x,
+            y: bestHit.y,
+            damage: 1,
+            blockedByProtection: false,
+          });
+          if (terr.hp === 0) {
+            deadTerroristsPending.add(terr.id);
+          }
         }
+        break;
       }
-
-      if (hitJohn) break;
 
       if (geoHit) {
         b.x = geoHit.x;
@@ -671,6 +702,30 @@ function stepBullets(state: SimState, dt: number, params: SimParams): void {
 
     if (alive) {
       survivors.push(b);
+    }
+  }
+
+  // Apply simultaneous deaths after processing all bullets for this tick
+  if (deadJohnPending.hit && john.alive) {
+    john.alive = false;
+    john.aiming = false;
+    john.vx = 0;
+    john.vy = 0;
+    john.respawnRemaining = params.respawnDelaySec;
+    john.deathX = deadJohnPending.x;
+    john.deathY = deadJohnPending.y;
+    state.events.push({ type: 'death', targetId: 'john', x: john.x, y: john.y });
+  }
+  if (deadTerroristsPending.size > 0) {
+    for (const terr of terrorists) {
+      if (!terr.alive || !deadTerroristsPending.has(terr.id)) continue;
+      terr.alive = false;
+      terr.vx = 0;
+      terr.windingUp = false;
+      terr.respawnRemaining = params.terroristRespawnDelaySec;
+      terr.deathX = terr.x;
+      terr.deathY = terr.y;
+      state.events.push({ type: 'death', targetId: terr.id, x: terr.x, y: terr.y });
     }
   }
 

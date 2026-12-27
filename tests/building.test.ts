@@ -123,7 +123,12 @@ describe('Prédio de cinco andares — escadas e limites', () => {
   it('sobe e desce os cinco andares pelas duas escadas em cerca de 1,5 s por andar', () => {
     for (const stairId of ['stair-left', 'stair-right'] as const) {
       const startX = stairId === 'stair-left' ? DEFAULT_SIM_PARAMS.stairLeftX : DEFAULT_SIM_PARAMS.stairRightX;
-      const state = createSimulation(10, { ...DEFAULT_SIM_PARAMS, spawnX: startX, spawnFloor: 0 });
+      const state = createSimulation(10, {
+        ...DEFAULT_SIM_PARAMS,
+        spawnX: startX,
+        spawnFloor: 0,
+        terroristCount: 0,
+      });
       expect(state.john.floorIndex).toBe(0);
 
       // Measure climbing 1 floor upward (90 ticks = 1.5 s)

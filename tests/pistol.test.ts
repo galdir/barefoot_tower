@@ -182,7 +182,12 @@ describe('Pistola, ricochete e sobrevivência — combate', () => {
   });
 
   it('dispara balas que percorrem 1 tela em 0,6 s e expiram ao atingir 1,5 tela', () => {
-    const state = createSimulation(12, { ...DEFAULT_SIM_PARAMS, spawnX: 0.2, obstacles: [] });
+    const state = createSimulation(12, {
+      ...DEFAULT_SIM_PARAMS,
+      spawnX: 0.2,
+      obstacles: [],
+      terroristCount: 0,
+    });
     stepSimulation(state, { moveX: 0, jump: false, fire: true, aimAngle: 0 }, DEFAULT_SIM_PARAMS);
     expect(state.bullets).toHaveLength(1);
     const startX = state.bullets[0].x;
@@ -245,7 +250,12 @@ describe('Pistola, ricochete e sobrevivência — combate', () => {
   });
 
   it('mantém projéteis ativos após a morte do autor, renasce em 3 s com 2 s de proteção cancelada ao atacar', () => {
-    const sim = createSimulation(16, { ...DEFAULT_SIM_PARAMS, spawnX: 0.25, obstacles: [] });
+    const sim = createSimulation(16, {
+      ...DEFAULT_SIM_PARAMS,
+      spawnX: 0.25,
+      obstacles: [],
+      terroristCount: 0,
+    });
     sim.john.hp = 1;
     sim.john.spawnProtectionRemaining = 0;
 

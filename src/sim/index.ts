@@ -31,6 +31,18 @@ export {
   type SimulationOptions,
 } from './simulation.js';
 export {
+  canTerroristSeeJohn,
+  computePatrolBounds,
+  createTerrorists,
+  emitNoise,
+  getHearingRange,
+  getTerroristMuzzle,
+  hasAllyInLineOfFire,
+  isJohnOnTerroristFloor,
+  pickJohnRespawnPoint,
+  stepTerrorists,
+} from './terrorists.js';
+export {
   NEUTRAL_INPUT,
   type BuildingState,
   type BulletState,
@@ -41,6 +53,8 @@ export {
   type Facing,
   type FloorState,
   type JohnState,
+  type NoiseEvent,
+  type NoiseSource,
   type Obstacle,
   type ObstacleKind,
   type ObstacleMaterial,
@@ -50,6 +64,8 @@ export {
   type SimState,
   type StairShaft,
   type SurfaceMaterial,
+  type TerroristAiMode,
+  type TerroristState,
   type TrajectoryResult,
   type Vec2,
 } from './types.js';

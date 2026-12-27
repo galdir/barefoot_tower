@@ -1,0 +1,655 @@
+import { raycastCorridor, segmentIntersectsAabb } from './geometry.js';
+import { DEFAULT_SIM_PARAMS, type SimParams } from './params.js';
+import { nextRandom } from './rng.js';
+import type {
+  CorridorState,
+  Facing,
+  FloorState,
+  JohnState,
+  NoiseEvent,
+  NoiseSource,
+  SimState,
+  TerroristState,
+} from './types.js';
+
+const EPS = 1e-6;
+export const TIMER_EPS = 1e-7;
+const DEG_TO_RAD = Math.PI / 180;
+
+function randFloat(state: SimState, min: number, max: number): number {
+  const next = nextRandom(state.rngState);
+  state.rngState = next.state;
+  return min + (max - min) * next.value;
+}
+
+export function decrementTimer(value: number, dt: number): number {
+  if (value <= 0) return 0;
+  const next = Math.max(0, value - dt);
+  return next < TIMER_EPS ? 0 : next;
+}
+
+export function corridorForFloor(floor: FloorState): CorridorState {
+  return {
+    width: floor.width,
+    floorHeight: floor.height,
+    baseY: floor.baseY,
+    obstacles: floor.obstacles,
+  };
+}
+
+function getClampedTargetY(
+  john: JohnState,
+  floor: FloorState,
+  params: SimParams,
+): number {
+  const rawTargetY = john.y + params.johnHeight * params.muzzleHeightFraction;
+  return Math.max(floor.baseY + 0.02, Math.min(floor.baseY + floor.height - 0.02, rawTargetY));
+}
+
+/**
+ * Computes the continuous walkable X interval [minX, maxX] containing `x` on `floor`.
+ * Terrorists never jump obstacles, so floor-level desks/crates bound their patrol area.
+ */
+export function computePatrolBounds(
+  floor: FloorState,
+  x: number,
+  params: SimParams = DEFAULT_SIM_PARAMS,
+): { minX: number; maxX: number } {
+  const halfW = params.johnWidth / 2;
+  let minX = halfW;
+  let maxX = floor.width - halfW;
+
+  for (const obs of floor.obstacles) {
+    // Only floor-resting obstacles block walking horizontally
+    if (obs.y > floor.baseY + params.johnHeight) continue;
+    const obsLeft = obs.x - halfW;
+    const obsRight = obs.x + obs.width + halfW;
+    if (obs.x + obs.width <= x + EPS) {
+      if (obsRight > minX) minX = obsRight;
+    } else if (obs.x >= x - EPS) {
+      if (obsLeft < maxX) maxX = obsLeft;
+    }
+  }
+
+  if (minX > maxX) {
+    const mid = Math.max(halfW, Math.min(floor.width - halfW, x));
+    return { minX: mid, maxX: mid };
+  }
+  return { minX, maxX };
+}
+
+/**
+ * Collects candidate horizontal patrol intervals (at least wide enough for a terrorist to walk).
+ */
+function getFloorPatrolSegments(
+  floor: FloorState,
+  params: SimParams,
+): Array<{ minX: number; maxX: number }> {
+  const halfW = params.johnWidth / 2;
+  const blocking = floor.obstacles
+    .filter((o) => o.y <= floor.baseY + params.johnHeight)
+    .slice()
+    .sort((a, b) => a.x - b.x);
+
+  const segments: Array<{ minX: number; maxX: number }> = [];
+  let cursor = halfW;
+  for (const obs of blocking) {
+    const segEnd = obs.x - halfW;
+    if (segEnd - cursor > params.johnWidth * 2) {
+      segments.push({ minX: cursor, maxX: segEnd });
+    }
+    cursor = Math.max(cursor, obs.x + obs.width + halfW);
+  }
+  const lastEnd = floor.width - halfW;
+  if (lastEnd - cursor > params.johnWidth * 2) {
+    segments.push({ minX: cursor, maxX: lastEnd });
+  }
+  return segments;
+}
+
+/**
+ * Creates `count` terrorists (default 19) distributed evenly across the 5 floors.
+ * Deterministic for a given simulation seed.
+ */
+export function createTerrorists(
+  state: SimState,
+  params: SimParams = DEFAULT_SIM_PARAMS,
+  count: number = params.terroristCount,
+): TerroristState[] {
+  const total = Math.max(0, Math.floor(count));
+  const list: TerroristState[] = [];
+  if (total === 0) return list;
+
+  const floorCount = state.building.floorCount;
+  // Distribute evenly across floors (19 => 4,4,4,4,3 rotated by seed)
+  const startFloorOffset = Math.floor(randFloat(state, 0, floorCount));
+  const floorAssignments: number[] = [];
+  for (let i = 0; i < total; i += 1) {
+    floorAssignments.push((i + startFloorOffset) % floorCount);
+  }
+
+  for (let i = 0; i < total; i += 1) {
+    const floorIndex = floorAssignments[i];
+    const floor = state.building.floors[floorIndex];
+    const segments = getFloorPatrolSegments(floor, params);
+
+    // Pick a segment deterministically, preferring segments not immediately on top of John
+    let seg = segments[Math.floor(randFloat(state, 0, segments.length))] ?? {
+      minX: params.johnWidth / 2,
+      maxX: floor.width - params.johnWidth / 2,
+    };
+
+    let spawnX = randFloat(state, seg.minX + 0.02, Math.max(seg.minX + 0.02, seg.maxX - 0.02));
+    // On John's spawn floor, nudge away if too close to initial spawn X
+    if (floorIndex === state.john.floorIndex && Math.abs(spawnX - state.john.x) < 0.35) {
+      const altSegments = segments.filter(
+        (s) => Math.max(Math.abs(s.minX - state.john.x), Math.abs(s.maxX - state.john.x)) > 0.6,
+      );
+      if (altSegments.length > 0) {
+        seg = altSegments[Math.floor(randFloat(state, 0, altSegments.length))];
+        spawnX = randFloat(state, seg.minX + 0.02, Math.max(seg.minX + 0.02, seg.maxX - 0.02));
+        if (Math.abs(spawnX - state.john.x) < 0.45) {
+          spawnX = Math.abs(seg.maxX - state.john.x) > Math.abs(seg.minX - state.john.x)
+            ? seg.maxX - 0.02
+            : seg.minX + 0.02;
+        }
+      }
+    }
+
+    const bounds = computePatrolBounds(floor, spawnX, params);
+    const clampedX = Math.max(bounds.minX, Math.min(bounds.maxX, spawnX));
+    const facing: Facing = randFloat(state, 0, 1) < 0.5 ? -1 : 1;
+    const initialPause =
+      randFloat(state, 0, 1) < 0.25
+        ? randFloat(state, params.terroristPauseMinSec, params.terroristPauseMaxSec)
+        : 0;
+
+    list.push({
+      id: `t-${i + 1}`,
+      x: clampedX,
+      y: floor.baseY,
+      vx: 0,
+      facing,
+      floorIndex,
+      patrolMinX: bounds.minX,
+      patrolMaxX: bounds.maxX,
+      hp: params.terroristMaxHp,
+      maxHp: params.terroristMaxHp,
+      alive: true,
+      respawnRemaining: 0,
+      mode: 'patrol',
+      pauseRemaining: initialPause,
+      lastKnownX: null,
+      investigateRemaining: 0,
+      windupRemaining: 0,
+      windingUp: false,
+      fireCooldown: 0,
+      hitFlashRemaining: 0,
+      deathX: clampedX,
+      deathY: floor.baseY,
+    });
+  }
+
+  return list;
+}
+
+export function getTerroristMuzzle(
+  t: Pick<TerroristState, 'x' | 'y'>,
+  params: SimParams = DEFAULT_SIM_PARAMS,
+): { x: number; y: number } {
+  return {
+    x: t.x,
+    y: t.y + params.johnHeight * params.muzzleHeightFraction,
+  };
+}
+
+export function getHearingRange(
+  source: NoiseSource,
+  params: SimParams = DEFAULT_SIM_PARAMS,
+): number {
+  switch (source) {
+    case 'pistol':
+      return params.hearingRangePistol;
+    case 'machine_gun':
+      return params.hearingRangeMachineGun;
+    case 'explosion':
+      return params.hearingRangeExplosion;
+    case 'elevator':
+      return params.hearingRangeElevator;
+    case 'duct':
+      return params.hearingRangeDuct;
+  }
+}
+
+/**
+ * Queues a noise event on a floor to be heard individually by terrorists on that floor.
+ * Safe to call from simulation systems or tests for sources not yet implemented.
+ */
+export function emitNoise(
+  state: SimState,
+  source: NoiseSource,
+  floorIndex: number,
+  x: number,
+): void {
+  if (floorIndex < 0 || floorIndex >= state.building.floorCount) return;
+  state.pendingNoises.push({ source, floorIndex, x });
+  state.events.push({ type: 'noise', source, floorIndex, x });
+}
+
+/**
+ * Checks if John is vertically overlapping the terrorist's floor (handles John on stairs).
+ */
+export function isJohnOnTerroristFloor(
+  john: JohnState,
+  floor: FloorState,
+  params: SimParams = DEFAULT_SIM_PARAMS,
+): boolean {
+  const johnBottom = john.y;
+  const johnTop = john.y + params.johnHeight;
+  const floorBottom = floor.baseY;
+  const floorTop = floor.baseY + floor.height;
+  return johnTop > floorBottom + EPS && johnBottom < floorTop - EPS;
+}
+
+/**
+ * Checks whether a terrorist can see a vulnerable John inside its 90° frontal cone
+ * up to 75% of one screen width, blocked by walls/obstacles (not characters).
+ */
+export function canTerroristSeeJohn(
+  t: TerroristState,
+  john: JohnState,
+  floor: FloorState,
+  params: SimParams = DEFAULT_SIM_PARAMS,
+): boolean {
+  if (!t.alive || !john.alive) return false;
+  if (john.spawnProtectionRemaining > TIMER_EPS) return false;
+  if (!isJohnOnTerroristFloor(john, floor, params)) return false;
+
+  const origin = getTerroristMuzzle(t, params);
+  const targetY = getClampedTargetY(john, floor, params);
+  const dx = john.x - origin.x;
+  const dy = targetY - origin.y;
+  const dist = Math.hypot(dx, dy);
+
+  if (dist > params.terroristVisionRange + EPS) return false;
+  if (dist <= EPS) return true;
+
+  // Frontal 90° cone (+/- 45° around facing direction)
+  const ux = dx / dist;
+  const cosHalfCone = Math.cos((params.terroristVisionConeDeg * 0.5) * DEG_TO_RAD);
+  if (ux * t.facing < cosHalfCone - EPS) return false;
+
+  const uy = dy / dist;
+  const corridor = corridorForFloor(floor);
+  const hit = raycastCorridor(origin.x, origin.y, ux, uy, dist, corridor);
+  // If solid geometry is hit strictly closer than John, line of sight is blocked
+  if (hit && hit.distance < dist - params.johnWidth * 0.45) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Checks whether another living terrorist is directly in the shooter's line of fire
+ * before the bullet hits a wall or reaches max range.
+ */
+export function hasAllyInLineOfFire(
+  shooter: TerroristState,
+  angle: number,
+  terrorists: readonly TerroristState[],
+  floor: FloorState,
+  targetDist: number,
+  params: SimParams = DEFAULT_SIM_PARAMS,
+): boolean {
+  const origin = getTerroristMuzzle(shooter, params);
+  const dx = Math.cos(angle);
+  const dy = Math.sin(angle);
+  const maxCheck = Math.min(params.bulletMaxRange, targetDist);
+  const corridor = corridorForFloor(floor);
+  const geoHit = raycastCorridor(origin.x, origin.y, dx, dy, maxCheck, corridor);
+  const segLen = geoHit ? geoHit.distance : maxCheck;
+  const endX = origin.x + dx * segLen;
+  const endY = origin.y + dy * segLen;
+  const halfW = params.johnWidth / 2;
+
+  for (const ally of terrorists) {
+    if (!ally.alive || ally.id === shooter.id || ally.floorIndex !== shooter.floorIndex) continue;
+    const hitT = segmentIntersectsAabb(
+      origin.x,
+      origin.y,
+      endX,
+      endY,
+      ally.x - halfW,
+      ally.y,
+      ally.x + halfW,
+      ally.y + params.johnHeight,
+    );
+    if (hitT !== null) return true;
+  }
+  return false;
+}
+
+function fireTerroristPistol(
+  state: SimState,
+  t: TerroristState,
+  angle: number,
+  params: SimParams,
+): void {
+  const muzzle = getTerroristMuzzle(t, params);
+  const errRad = randFloat(state, -params.terroristAimErrorDeg, params.terroristAimErrorDeg) * DEG_TO_RAD;
+  const finalAngle = angle + errRad;
+  const dx = Math.cos(finalAngle);
+  const dy = Math.sin(finalAngle);
+
+  state.bullets.push({
+    id: state.nextBulletId++,
+    ownerId: t.id,
+    x: muzzle.x,
+    y: muzzle.y,
+    vx: dx * params.bulletSpeed,
+    vy: dy * params.bulletSpeed,
+    remainingRange: params.bulletMaxRange,
+    bouncesRemaining: 1,
+    hasReflected: false,
+  });
+  state.events.push({ type: 'shot', ownerId: t.id, x: muzzle.x, y: muzzle.y, angle: finalAngle });
+  emitNoise(state, 'pistol', t.floorIndex, muzzle.x);
+}
+
+/**
+ * Picks an accessible respawn position for a terrorist after its 5 s death delay.
+ * Prefers a position outside John's 3-floor camera viewport.
+ */
+function pickTerroristRespawnPosition(
+  state: SimState,
+  t: TerroristState,
+  floor: FloorState,
+  params: SimParams,
+): { x: number; minX: number; maxX: number } {
+  const segments = getFloorPatrolSegments(floor, params);
+  const fallback = {
+    x: Math.max(t.patrolMinX, Math.min(t.patrolMaxX, t.deathX)),
+    minX: t.patrolMinX,
+    maxX: t.patrolMaxX,
+  };
+  if (segments.length === 0) return fallback;
+
+  const camLeft = state.camera.x - params.screenWidth / 2;
+  const camRight = state.camera.x + params.screenWidth / 2;
+  const viewWorldH = params.visibleFloors * params.floorHeight;
+  const camBottom = state.camera.y - viewWorldH / 2;
+  const camTop = state.camera.y + viewWorldH / 2;
+  const verticallyVisible = floor.baseY + floor.height > camBottom && floor.baseY < camTop;
+
+  const candidates: Array<{ x: number; minX: number; maxX: number; outOfSight: boolean }> = [];
+  for (const seg of segments) {
+    const samplePositions = [seg.minX + 0.04, (seg.minX + seg.maxX) * 0.5, seg.maxX - 0.04];
+    for (const sx of samplePositions) {
+      const clampedX = Math.max(seg.minX, Math.min(seg.maxX, sx));
+      const horizontallyVisible = clampedX >= camLeft && clampedX <= camRight;
+      const outOfSight = !(verticallyVisible && horizontallyVisible);
+      candidates.push({ x: clampedX, minX: seg.minX, maxX: seg.maxX, outOfSight });
+    }
+  }
+
+  const preferred = candidates.filter((c) => c.outOfSight);
+  const pool = preferred.length > 0 ? preferred : candidates;
+  const pick = pool[Math.floor(randFloat(state, 0, pool.length))];
+  return { x: pick.x, minX: pick.minX, maxX: pick.maxX };
+}
+
+/**
+ * Picks an accessible respawn point for John following Spec §2:
+ * draw a floor first, exclude spawn points overlapping living terrorists (when any are free),
+ * and choose the point farthest from the nearest living terrorist.
+ * Falls back to John's death position when no terrorists exist (isolated tests).
+ */
+export function pickJohnRespawnPoint(
+  state: SimState,
+  params: SimParams = DEFAULT_SIM_PARAMS,
+): { floorIndex: number; x: number; y: number } {
+  const { building, john, terrorists } = state;
+  const livingTerrorists = terrorists.filter((t) => t.alive);
+
+  if (livingTerrorists.length === 0) {
+    const floorIndex = Math.max(0, Math.min(building.floorCount - 1, Math.floor((john.deathY + EPS) / building.floorHeight)));
+    const floor = building.floors[floorIndex];
+    const halfW = params.johnWidth / 2;
+    let x = Math.max(halfW, Math.min(floor.width - halfW, john.deathX));
+    for (const obs of floor.obstacles) {
+      if (x + halfW > obs.x + EPS && x - halfW < obs.x + obs.width - EPS && obs.y <= floor.baseY + EPS) {
+        const leftOption = obs.x - halfW - 0.01;
+        const rightOption = obs.x + obs.width + halfW + 0.01;
+        if (leftOption >= halfW) x = leftOption;
+        else if (rightOption <= floor.width - halfW) x = rightOption;
+      }
+    }
+    return { floorIndex, x, y: floor.baseY };
+  }
+
+  const drawnFloorIndex = Math.floor(randFloat(state, 0, building.floorCount));
+  const floor = building.floors[drawnFloorIndex];
+  const overlapWidth = params.johnWidth;
+
+  const nonOverlapping = floor.spawnPoints.filter(
+    (spX) =>
+      !livingTerrorists.some(
+        (t) => t.floorIndex === drawnFloorIndex && Math.abs(t.x - spX) < overlapWidth,
+      ),
+  );
+  const candidates = nonOverlapping.length > 0 ? nonOverlapping : floor.spawnPoints;
+
+  let bestX = candidates[0] ?? params.spawnX;
+  let bestMinDist = -1;
+  for (const spX of candidates) {
+    let nearest = Infinity;
+    for (const t of livingTerrorists) {
+      const d = Math.hypot(t.x - spX, t.y - floor.baseY);
+      if (d < nearest) nearest = d;
+    }
+    const score = nearest + randFloat(state, 0, 0.001);
+    if (score > bestMinDist) {
+      bestMinDist = score;
+      bestX = spX;
+    }
+  }
+
+  return {
+    floorIndex: drawnFloorIndex,
+    x: bestX,
+    y: floor.baseY,
+  };
+}
+
+function processNoises(
+  state: SimState,
+  noises: readonly NoiseEvent[],
+  params: SimParams,
+): void {
+  if (noises.length === 0) return;
+
+  for (const noise of noises) {
+    const range = getHearingRange(noise.source, params);
+    for (const t of state.terrorists) {
+      if (!t.alive) continue;
+      if (t.floorIndex !== noise.floorIndex) continue;
+      if (t.mode === 'chase') continue; // Already visually locked on John
+      const dist = Math.abs(noise.x - t.x);
+      if (dist <= range + EPS) {
+        // Sound turns the terrorist toward the noise source without identifying who shot
+        if (Math.abs(noise.x - t.x) > EPS) {
+          t.facing = noise.x >= t.x ? 1 : -1;
+        }
+      }
+    }
+  }
+}
+
+export function stepTerrorists(
+  state: SimState,
+  dt: number,
+  params: SimParams = DEFAULT_SIM_PARAMS,
+): void {
+  const { building, john, terrorists } = state;
+
+  // Snapshot and clear queued noises for this tick
+  const noises = state.pendingNoises.slice();
+  state.pendingNoises.length = 0;
+
+  // Process sounds heard individually by each terrorist on the same floor
+  processNoises(state, noises, params);
+
+  const patrolSpeed = params.maxWalkSpeed * params.terroristPatrolSpeedFactor;
+  const chaseSpeed = params.maxWalkSpeed * params.terroristChaseSpeedFactor;
+  const diedThisTick = new Set<string>();
+  for (const ev of state.events) {
+    if (ev.type === 'death') diedThisTick.add(ev.targetId);
+  }
+
+  for (const t of terrorists) {
+    t.hitFlashRemaining = decrementTimer(t.hitFlashRemaining, dt);
+    t.fireCooldown = decrementTimer(t.fireCooldown, dt);
+
+    if (!t.alive) {
+      t.vx = 0;
+      if (diedThisTick.has(t.id)) continue;
+      t.respawnRemaining = Math.max(0, t.respawnRemaining - dt);
+      if (t.respawnRemaining <= TIMER_EPS) {
+        const floor = building.floors[t.floorIndex];
+        const spot = pickTerroristRespawnPosition(state, t, floor, params);
+        t.x = spot.x;
+        t.y = floor.baseY;
+        t.patrolMinX = spot.minX;
+        t.patrolMaxX = spot.maxX;
+        t.vx = 0;
+        t.facing = randFloat(state, 0, 1) < 0.5 ? -1 : 1;
+        t.hp = t.maxHp;
+        t.alive = true;
+        t.respawnRemaining = 0;
+        t.mode = 'patrol';
+        t.pauseRemaining = 0;
+        t.lastKnownX = null;
+        t.investigateRemaining = 0;
+        t.windupRemaining = 0;
+        t.windingUp = false;
+        t.fireCooldown = 0;
+        t.hitFlashRemaining = 0;
+        state.events.push({ type: 'respawn', targetId: t.id, x: t.x, y: t.y });
+      }
+      continue;
+    }
+
+    const floor: FloorState = building.floors[t.floorIndex];
+    const seesJohn = canTerroristSeeJohn(t, john, floor, params);
+
+    if (seesJohn) {
+      const wasChasing = t.mode === 'chase';
+      t.mode = 'chase';
+      t.pauseRemaining = 0;
+      t.investigateRemaining = 0;
+      t.lastKnownX = Math.max(t.patrolMinX, Math.min(t.patrolMaxX, john.x));
+
+      if (!wasChasing) {
+        t.windingUp = true;
+        t.windupRemaining = randFloat(
+          state,
+          params.terroristReactionMinSec,
+          params.terroristReactionMaxSec,
+        );
+      }
+
+      // Face toward John
+      if (Math.abs(john.x - t.x) > EPS) {
+        t.facing = john.x >= t.x ? 1 : -1;
+      }
+
+      // Chase horizontally at 100% speed within reachable floor bounds
+      const dxToJohn = john.x - t.x;
+      if (Math.abs(dxToJohn) > params.johnWidth * 0.6) {
+        const dir = dxToJohn >= 0 ? 1 : -1;
+        const nextX = t.x + dir * chaseSpeed * dt;
+        const clamped = Math.max(t.patrolMinX, Math.min(t.patrolMaxX, nextX));
+        t.vx = (clamped - t.x) / dt;
+        t.x = clamped;
+      } else {
+        t.vx = 0;
+      }
+
+      // Combat: initial reaction windup (0.4..0.8 s), then 1.2 s interval between pistol shots
+      const muzzle = getTerroristMuzzle(t, params);
+      const targetY = getClampedTargetY(john, floor, params);
+      const aimAngle = Math.atan2(targetY - muzzle.y, john.x - muzzle.x);
+      const targetDist = Math.hypot(john.x - muzzle.x, targetY - muzzle.y);
+
+      if (t.windingUp) {
+        t.windupRemaining = decrementTimer(t.windupRemaining, dt);
+      }
+      const readyToFire = t.windingUp
+        ? t.windupRemaining <= TIMER_EPS
+        : t.fireCooldown <= TIMER_EPS;
+      if (readyToFire && !hasAllyInLineOfFire(t, aimAngle, terrorists, floor, targetDist, params)) {
+        fireTerroristPistol(state, t, aimAngle, params);
+        t.windingUp = false;
+        t.fireCooldown = params.terroristPistolCooldownSec;
+      }
+      continue;
+    }
+
+    // Lost visual contact with John
+    if (t.mode === 'chase') {
+      t.mode = 'investigate';
+      t.windingUp = false;
+      t.investigateRemaining = params.terroristInvestigateWaitSec;
+    }
+
+    if (t.mode === 'investigate') {
+      const targetX = t.lastKnownX ?? t.x;
+      const distX = targetX - t.x;
+      if (Math.abs(distX) > 0.01) {
+        const dir: Facing = distX >= 0 ? 1 : -1;
+        t.facing = dir;
+        const step = dir * chaseSpeed * dt;
+        const rawNext = Math.abs(step) >= Math.abs(distX) ? targetX : t.x + step;
+        const clamped = Math.max(t.patrolMinX, Math.min(t.patrolMaxX, rawNext));
+        t.vx = (clamped - t.x) / dt;
+        t.x = clamped;
+        // If blocked by patrol bound, start waiting right here
+        if (Math.abs(clamped - targetX) > 0.01 && (clamped <= t.patrolMinX + EPS || clamped >= t.patrolMaxX - EPS)) {
+          t.lastKnownX = clamped;
+        }
+      } else {
+        t.vx = 0;
+        t.investigateRemaining = decrementTimer(t.investigateRemaining, dt);
+        if (t.investigateRemaining <= TIMER_EPS) {
+          t.mode = 'patrol';
+          t.lastKnownX = null;
+          t.pauseRemaining = 0;
+        }
+      }
+      continue;
+    }
+
+    // Patrol mode: 60% speed, random pauses 0.5..2 s, reverse at patrol bounds
+    if (t.pauseRemaining > TIMER_EPS) {
+      t.vx = 0;
+      t.pauseRemaining = decrementTimer(t.pauseRemaining, dt);
+      continue;
+    }
+
+    const nextX = t.x + t.facing * patrolSpeed * dt;
+    if (nextX >= t.patrolMaxX - EPS) {
+      t.x = t.patrolMaxX;
+      t.vx = 0;
+      t.facing = -1;
+      t.pauseRemaining = randFloat(state, params.terroristPauseMinSec, params.terroristPauseMaxSec);
+    } else if (nextX <= t.patrolMinX + EPS) {
+      t.x = t.patrolMinX;
+      t.vx = 0;
+      t.facing = 1;
+      t.pauseRemaining = randFloat(state, params.terroristPauseMinSec, params.terroristPauseMaxSec);
+    } else {
+      t.x = nextX;
+      t.vx = t.facing * patrolSpeed;
+    }
+  }
+}

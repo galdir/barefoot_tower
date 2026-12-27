@@ -1,0 +1,608 @@
+import { describe, expect, it } from 'vitest';
+import {
+  DEFAULT_SIM_PARAMS,
+  canTerroristSeeJohn,
+  createSimulation,
+  emitNoise,
+  getHearingRange,
+  getTerroristMuzzle,
+  pickJohnRespawnPoint,
+  stepSimulation,
+  type Facing,
+  type NoiseSource,
+  type TerroristState,
+} from '../src/sim/index.js';
+
+function placeTerrorist(
+  t: TerroristState,
+  floorIndex: number,
+  x: number,
+  facing: Facing = 1,
+  overrides: Partial<Pick<TerroristState, 'patrolMinX' | 'patrolMaxX' | 'pauseRemaining' | 'mode' | 'hp'>> = {},
+) {
+  (t as { floorIndex: number }).floorIndex = floorIndex;
+  t.y = floorIndex * DEFAULT_SIM_PARAMS.floorHeight;
+  t.x = x;
+  t.facing = facing;
+  if (overrides.patrolMinX !== undefined) t.patrolMinX = overrides.patrolMinX;
+  if (overrides.patrolMaxX !== undefined) t.patrolMaxX = overrides.patrolMaxX;
+  if (overrides.pauseRemaining !== undefined) t.pauseRemaining = overrides.pauseRemaining;
+  if (overrides.mode !== undefined) t.mode = overrides.mode;
+  if (overrides.hp !== undefined) t.hp = overrides.hp;
+}
+
+function stepTicks(
+  state: ReturnType<typeof createSimulation>,
+  ticks: number,
+  input: Parameters<typeof stepSimulation>[1] = { moveX: 0, jump: false },
+) {
+  for (let i = 0; i < ticks; i += 1) {
+    stepSimulation(state, input, DEFAULT_SIM_PARAMS);
+  }
+}
+
+describe('Terroristas e combate contra IA — população e patrulha', () => {
+  it('distribui 19 terroristas pelos cinco andares com sorteio determinístico', () => {
+    const simA = createSimulation(42);
+    const simB = createSimulation(42);
+
+    expect(simA.terrorists).toHaveLength(19);
+    expect(simB.terrorists).toHaveLength(19);
+
+    // Every floor has at least 3 terrorists (19 across 5 floors => 4,4,4,4,3 or similar)
+    const perFloor = [0, 0, 0, 0, 0];
+    const ids = new Set<string>();
+    for (const t of simA.terrorists) {
+      expect(t.alive).toBe(true);
+      expect(t.hp).toBe(3);
+      expect(t.maxHp).toBe(3);
+      expect(t.floorIndex).toBeGreaterThanOrEqual(0);
+      expect(t.floorIndex).toBeLessThan(5);
+      expect(t.y).toBeCloseTo(t.floorIndex * DEFAULT_SIM_PARAMS.floorHeight, 6);
+      expect(ids.has(t.id)).toBe(false);
+      ids.add(t.id);
+      perFloor[t.floorIndex] += 1;
+    }
+
+    expect(perFloor.reduce((a, b) => a + b, 0)).toBe(19);
+    for (const count of perFloor) {
+      expect(count).toBeGreaterThanOrEqual(3);
+      expect(count).toBeLessThanOrEqual(4);
+    }
+
+    // Same seed produces identical positions & facings
+    expect(simA.terrorists.map((t) => ({ id: t.id, x: t.x, f: t.floorIndex, dir: t.facing }))).toEqual(
+      simB.terrorists.map((t) => ({ id: t.id, x: t.x, f: t.floorIndex, dir: t.facing })),
+    );
+  });
+
+  it('patrulha a 60% da velocidade máxima, faz pausas de 0,5 a 2 s, respeita obstáculos e atravessa personagens', () => {
+    const sim = createSimulation(7, {
+      spawnFloor: 4,
+      terroristCount: 2,
+      obstacles: [
+        { id: 'block', kind: 'crate', material: 'wood', x: 1.5, y: 0, width: 0.2, height: 0.14 },
+      ],
+    });
+
+    const t1 = sim.terrorists[0];
+    const t2 = sim.terrorists[1];
+    // Place both on floor 0 inside the continuous area [0, 1.5]
+    placeTerrorist(t1, 0, 0.5, 1, {
+      patrolMinX: DEFAULT_SIM_PARAMS.johnWidth / 2,
+      patrolMaxX: 1.5 - DEFAULT_SIM_PARAMS.johnWidth / 2,
+      pauseRemaining: 0,
+      mode: 'patrol',
+    });
+    placeTerrorist(t2, 0, 0.6, -1, {
+      patrolMinX: DEFAULT_SIM_PARAMS.johnWidth / 2,
+      patrolMaxX: 1.5 - DEFAULT_SIM_PARAMS.johnWidth / 2,
+      pauseRemaining: 0,
+      mode: 'patrol',
+    });
+
+    const startX = t1.x;
+    stepSimulation(sim, { moveX: 0, jump: false }, DEFAULT_SIM_PARAMS);
+    const expectedPatrolSpeed =
+      DEFAULT_SIM_PARAMS.maxWalkSpeed * DEFAULT_SIM_PARAMS.terroristPatrolSpeedFactor;
+    expect(t1.vx).toBeCloseTo(expectedPatrolSpeed, 6);
+    expect(t1.x).toBeCloseTo(startX + expectedPatrolSpeed * DEFAULT_SIM_PARAMS.fixedDt, 6);
+
+    // Passing right through t2 does not block either terrorist
+    stepTicks(sim, 30);
+    expect(t1.x).toBeGreaterThan(t2.x);
+    expect(t1.y).toBe(0);
+    expect(t2.y).toBe(0);
+
+    // Continue patrolling: should never cross the obstacle at x=1.5, should pause 0.5..2s and reverse
+    let sawPause = false;
+    let sawReverse = false;
+    for (let i = 0; i < 60 * 10; i += 1) {
+      stepSimulation(sim, { moveX: 0, jump: false }, DEFAULT_SIM_PARAMS);
+      expect(t1.x).toBeLessThanOrEqual(t1.patrolMaxX + 1e-6);
+      expect(t1.x).toBeGreaterThanOrEqual(t1.patrolMinX - 1e-6);
+      expect(t1.y).toBe(0);
+      if (t1.pauseRemaining > 0) {
+        sawPause = true;
+        expect(t1.pauseRemaining).toBeLessThanOrEqual(DEFAULT_SIM_PARAMS.terroristPauseMaxSec + 1e-6);
+      }
+      if (t1.facing < 0) sawReverse = true;
+    }
+    expect(sawPause).toBe(true);
+    expect(sawReverse).toBe(true);
+  });
+});
+
+describe('Terroristas e combate contra IA — percepção, perseguição e audição', () => {
+  it('reconhece John vulnerável apenas no cone frontal de 90° até 0,75 tela, respeitando paredes e proteção', () => {
+    const sim = createSimulation(101, {
+      spawnFloor: 0,
+      spawnX: 1.0,
+      terroristCount: 1,
+      obstacles: [
+        { id: 'wall-mid', kind: 'metal_crate', material: 'metal', x: 0.7, y: 0, width: 0.08, height: 0.3 },
+      ],
+    });
+    const floor = sim.building.floors[0];
+    const t = sim.terrorists[0];
+    (t as { floorIndex: number }).floorIndex = 0;
+    t.y = 0;
+    t.x = 0.5;
+    t.facing = 1;
+    t.patrolMinX = DEFAULT_SIM_PARAMS.johnWidth / 2;
+    t.patrolMaxX = 3.9;
+
+    // 1. John under spawn protection is NOT recognized
+    sim.john.x = 0.62;
+    sim.john.y = 0;
+    sim.john.spawnProtectionRemaining = 1.0;
+    expect(canTerroristSeeJohn(t, sim.john, floor, DEFAULT_SIM_PARAMS)).toBe(false);
+
+    // 2. John vulnerable inside cone and unobstructed IS recognized
+    sim.john.spawnProtectionRemaining = 0;
+    expect(canTerroristSeeJohn(t, sim.john, floor, DEFAULT_SIM_PARAMS)).toBe(true);
+
+    // 3. John blocked by wall is NOT recognized
+    sim.john.x = 0.9;
+    expect(canTerroristSeeJohn(t, sim.john, floor, DEFAULT_SIM_PARAMS)).toBe(false);
+
+    // 4. John behind terrorist is NOT recognized
+    sim.john.x = 0.3;
+    expect(canTerroristSeeJohn(t, sim.john, floor, DEFAULT_SIM_PARAMS)).toBe(false);
+
+    // 5. John beyond 0.75 screen width is NOT recognized
+    t.facing = -1;
+    sim.john.x = 0.5;
+    t.x = 1.3;
+    expect(canTerroristSeeJohn(t, sim.john, floor, DEFAULT_SIM_PARAMS)).toBe(false);
+
+    // 6. John on another floor is NOT recognized
+    t.x = 0.6;
+    sim.john.x = 0.6;
+    sim.john.y = DEFAULT_SIM_PARAMS.floorHeight;
+    sim.john.floorIndex = 1;
+    expect(canTerroristSeeJohn(t, sim.john, floor, DEFAULT_SIM_PARAMS)).toBe(false);
+  });
+
+  it('persegue a 100%, ao perder visão vai até a última posição alcançável, espera 2 s e volta à patrulha', () => {
+    const sim = createSimulation(102, {
+      spawnFloor: 0,
+      spawnX: 1.0,
+      terroristCount: 1,
+      obstacles: [],
+    });
+    const t = sim.terrorists[0];
+    (t as { floorIndex: number }).floorIndex = 0;
+    t.y = 0;
+    t.x = 0.5;
+    t.facing = 1;
+    t.patrolMinX = DEFAULT_SIM_PARAMS.johnWidth / 2;
+    t.patrolMaxX = 3.9;
+    t.mode = 'patrol';
+    t.pauseRemaining = 0;
+    sim.john.spawnProtectionRemaining = 0;
+
+    // Step once while John is visible => enters chase at 100% speed
+    stepSimulation(sim, { moveX: 0, jump: false }, DEFAULT_SIM_PARAMS);
+    expect(t.mode).toBe('chase');
+    expect(t.vx).toBeCloseTo(DEFAULT_SIM_PARAMS.maxWalkSpeed, 5);
+
+    // John moves up to another floor (loses visual contact)
+    sim.john.y = DEFAULT_SIM_PARAMS.floorHeight;
+    sim.john.floorIndex = 1;
+    stepSimulation(sim, { moveX: 0, jump: false }, DEFAULT_SIM_PARAMS);
+    expect(t.mode).toBe('investigate');
+    expect(t.lastKnownX).toBeCloseTo(1.0, 2);
+
+    // Walk until reaching lastKnownX (~0.5 m at 0.5 m/s = 60 ticks)
+    stepTicks(sim, 60);
+    expect(Math.abs(t.x - 1.0)).toBeLessThan(0.02);
+    expect(t.mode).toBe('investigate');
+
+    // Wait 1.9 s: still investigating
+    stepTicks(sim, 114);
+    expect(t.mode).toBe('investigate');
+
+    // After full 2 s wait: returns to patrol
+    stepTicks(sim, 10);
+    expect(t.mode).toBe('patrol');
+  });
+
+  it('reage individualmente aos sons do próprio andar pelos alcances da seção 5 sem alertar aliados', () => {
+    const sources: Array<{ source: NoiseSource; expected: number }> = [
+      { source: 'pistol', expected: 1.0 },
+      { source: 'machine_gun', expected: 1.5 },
+      { source: 'explosion', expected: 2.0 },
+      { source: 'elevator', expected: 1.0 },
+      { source: 'duct', expected: 0.5 },
+    ];
+
+    for (const { source, expected } of sources) {
+      expect(getHearingRange(source, DEFAULT_SIM_PARAMS)).toBe(expected);
+
+      const sim = createSimulation(200, {
+        spawnFloor: 4, // keep John out of sight
+        terroristCount: 3,
+        obstacles: [],
+      });
+      const [inside, outside, otherFloor] = sim.terrorists;
+
+      (inside as { floorIndex: number }).floorIndex = 0;
+      inside.y = 0;
+      inside.x = 1.0;
+      inside.facing = -1; // looking away from noise at 1.0 + expected - 0.02
+      inside.mode = 'patrol';
+      inside.pauseRemaining = 5;
+
+      (outside as { floorIndex: number }).floorIndex = 0;
+      outside.y = 0;
+      outside.x = 1.0;
+      outside.facing = -1;
+      outside.mode = 'patrol';
+      outside.pauseRemaining = 5;
+
+      (otherFloor as { floorIndex: number }).floorIndex = 1;
+      otherFloor.y = DEFAULT_SIM_PARAMS.floorHeight;
+      otherFloor.x = 1.0 + expected - 0.02;
+      otherFloor.facing = -1;
+      otherFloor.mode = 'patrol';
+      otherFloor.pauseRemaining = 5;
+
+      const noiseX = 1.0 + expected - 0.02;
+      emitNoise(sim, source, 0, noiseX);
+      // Place `outside` just beyond hearing range
+      outside.x = noiseX + expected + 0.05;
+      outside.facing = 1; // looking away from noise to the left
+
+      stepSimulation(sim, { moveX: 0, jump: false }, DEFAULT_SIM_PARAMS);
+
+      // Terrorist inside range turns toward sound, stays in patrol (no target identification)
+      expect(inside.facing).toBe(1);
+      expect(inside.mode).toBe('patrol');
+      // Terrorist outside range ignores it
+      expect(outside.facing).toBe(1);
+      expect(outside.mode).toBe('patrol');
+      // Terrorist on another floor ignores it
+      expect(otherFloor.facing).toBe(-1);
+      expect(otherFloor.mode).toBe('patrol');
+    }
+  });
+});
+
+describe('Terroristas e combate contra IA — combate, fogo amigo e reposições', () => {
+  it('prepara o disparo por 0,4 a 0,8 s, dispara a cada 1,2 s com erro de até ±6° e evita aliado na linha direta', () => {
+    const sim = createSimulation(303, {
+      spawnFloor: 0,
+      spawnX: 1.0,
+      terroristCount: 2,
+      obstacles: [],
+    });
+    const [shooter, ally] = sim.terrorists;
+    (shooter as { floorIndex: number }).floorIndex = 0;
+    shooter.y = 0;
+    shooter.x = 0.5;
+    shooter.facing = 1;
+    shooter.patrolMinX = 0.05;
+    shooter.patrolMaxX = 3.9;
+    shooter.mode = 'patrol';
+    shooter.pauseRemaining = 0;
+
+    // Move ally far away first to test windup and cooldown cleanly
+    (ally as { floorIndex: number }).floorIndex = 1;
+    ally.y = DEFAULT_SIM_PARAMS.floorHeight;
+    ally.x = 3.0;
+
+    sim.john.spawnProtectionRemaining = 0;
+    sim.john.hp = 100;
+    sim.john.maxHp = 100;
+
+    const shotTicks: number[] = [];
+    const shotAngles: number[] = [];
+    for (let i = 0; i < 200; i += 1) {
+      stepSimulation(sim, { moveX: 0, jump: false }, DEFAULT_SIM_PARAMS);
+      for (const ev of sim.events) {
+        if (ev.type === 'shot' && ev.ownerId === shooter.id) {
+          shotTicks.push(sim.tick);
+          shotAngles.push(ev.angle);
+        }
+      }
+    }
+
+    expect(shotTicks.length).toBeGreaterThanOrEqual(2);
+    // First shot windup must be within [0.4, 0.8] s (24..48 ticks)
+    const firstShotSec = shotTicks[0] * DEFAULT_SIM_PARAMS.fixedDt;
+    expect(firstShotSec).toBeGreaterThanOrEqual(0.4 - 1e-6);
+    expect(firstShotSec).toBeLessThanOrEqual(0.8 + 0.02);
+
+    // Second shot interval must be ~1.2 s (72 ticks)
+    const intervalSec = (shotTicks[1] - shotTicks[0]) * DEFAULT_SIM_PARAMS.fixedDt;
+    expect(intervalSec).toBeGreaterThanOrEqual(1.2 - 0.02);
+    expect(intervalSec).toBeLessThanOrEqual(1.2 + 0.04);
+
+    // Shot angles must be within +/- 6 degrees of horizontal
+    const maxErrRad = (6.05 * Math.PI) / 180;
+    for (const a of shotAngles) {
+      expect(Math.abs(a)).toBeLessThanOrEqual(maxErrRad);
+    }
+
+    // Now place ally directly in front of shooter between shooter and John and verify stepSimulation holds fire
+    placeTerrorist(ally, 0, (shooter.x + sim.john.x) * 0.5, 1, { pauseRemaining: 10 });
+    shooter.x = 0.5;
+    shooter.patrolMinX = 0.5;
+    shooter.patrolMaxX = 0.5;
+    shooter.windingUp = false;
+    shooter.fireCooldown = 0;
+
+    let firedWhileBlocked = false;
+    for (let i = 0; i < 90; i += 1) {
+      stepSimulation(sim, { moveX: 0, jump: false }, DEFAULT_SIM_PARAMS);
+      if (sim.events.some((ev) => ev.type === 'shot' && ev.ownerId === shooter.id)) {
+        firedWhileBlocked = true;
+      }
+    }
+    expect(firedWhileBlocked).toBe(false);
+  });
+
+  it('permite abate póstumo por bala disparada antes da morte do terrorista', () => {
+    const sim = createSimulation(307, {
+      spawnFloor: 0,
+      spawnX: 1.0,
+      terroristCount: 1,
+      obstacles: [],
+    });
+    const t = sim.terrorists[0];
+    placeTerrorist(t, 0, 0.5, 1, { hp: 1, pauseRemaining: 10 });
+    sim.john.hp = 1;
+    sim.john.spawnProtectionRemaining = 0;
+
+    const muzzleY = DEFAULT_SIM_PARAMS.johnHeight * DEFAULT_SIM_PARAMS.muzzleHeightFraction;
+    // Terrorist bullet is already in flight toward John; John kills terrorist before bullet arrives
+    sim.bullets.push(
+      {
+        id: sim.nextBulletId++,
+        ownerId: t.id,
+        x: 0.72,
+        y: muzzleY,
+        vx: DEFAULT_SIM_PARAMS.bulletSpeed,
+        vy: 0,
+        remainingRange: 1.5,
+        bouncesRemaining: 1,
+        hasReflected: false,
+      },
+      {
+        id: sim.nextBulletId++,
+        ownerId: 'john',
+        x: 0.55,
+        y: muzzleY,
+        vx: -DEFAULT_SIM_PARAMS.bulletSpeed,
+        vy: 0,
+        remainingRange: 1.5,
+        bouncesRemaining: 1,
+        hasReflected: false,
+      },
+    );
+
+    // Tick 1: John's bullet kills terrorist; terrorist's respawn timer must remain full 5.0 s
+    stepSimulation(sim, { moveX: 0, jump: false }, DEFAULT_SIM_PARAMS);
+    expect(t.alive).toBe(false);
+    expect(t.respawnRemaining).toBeCloseTo(DEFAULT_SIM_PARAMS.terroristRespawnDelaySec, 6);
+    expect(sim.john.alive).toBe(true);
+
+    // Remaining ticks: dead terrorist's bullet still kills John (posthumous kill)
+    let posthumousHitOwner: string | null = null;
+    for (let i = 0; i < 20; i += 1) {
+      stepSimulation(sim, { moveX: 0, jump: false }, DEFAULT_SIM_PARAMS);
+      const hitEv = sim.events.find((ev) => ev.type === 'hit' && ev.targetId === 'john');
+      if (hitEv && hitEv.type === 'hit') posthumousHitOwner = hitEv.ownerId;
+      if (!sim.john.alive) break;
+    }
+    expect(posthumousHitOwner).toBe(t.id);
+    expect(sim.john.alive).toBe(false);
+  });
+
+  it('repõe terrorista fora da janela de 3 andares do John e renasce John longe dos inimigos', () => {
+    const sim = createSimulation(308, {
+      spawnFloor: 0,
+      spawnX: 2.0,
+      terroristCount: 1,
+      obstacles: [],
+    });
+    const t = sim.terrorists[0];
+    placeTerrorist(t, 1, 2.0, 1, { hp: 1, pauseRemaining: 10 });
+    t.alive = false;
+    t.deathX = 2.0;
+    t.deathY = DEFAULT_SIM_PARAMS.floorHeight;
+    t.respawnRemaining = DEFAULT_SIM_PARAMS.fixedDt;
+
+    // Camera centered at x=2.0 covers [1.5, 2.5] horizontally across floors 0, 1, 2
+    stepSimulation(sim, { moveX: 0, jump: false }, DEFAULT_SIM_PARAMS);
+    expect(t.alive).toBe(true);
+    const camLeft = sim.camera.x - DEFAULT_SIM_PARAMS.screenWidth / 2;
+    const camRight = sim.camera.x + DEFAULT_SIM_PARAMS.screenWidth / 2;
+    expect(t.x < camLeft || t.x > camRight).toBe(true);
+
+    // Verify John respawn avoids overlap and picks the farthest spawn point on the drawn floor
+    const johnSpot = pickJohnRespawnPoint(sim, DEFAULT_SIM_PARAMS);
+    const floor = sim.building.floors[johnSpot.floorIndex];
+    expect(floor.spawnPoints).toContain(johnSpot.x);
+    if (t.floorIndex === johnSpot.floorIndex) {
+      expect(Math.abs(johnSpot.x - t.x)).toBeGreaterThanOrEqual(DEFAULT_SIM_PARAMS.johnWidth);
+    }
+  });
+
+  it('permite fogo amigo acidental via ricochete', () => {
+    const sim = createSimulation(304, {
+      spawnFloor: 4,
+      terroristCount: 2,
+      obstacles: [],
+    });
+    const [shooter, ally] = sim.terrorists;
+    (shooter as { floorIndex: number }).floorIndex = 0;
+    shooter.y = 0;
+    shooter.x = 0.25;
+    shooter.facing = -1;
+    shooter.pauseRemaining = 10;
+
+    (ally as { floorIndex: number }).floorIndex = 0;
+    ally.y = 0;
+    ally.x = 0.55;
+    ally.facing = 1;
+    ally.pauseRemaining = 10;
+
+    const muzzle = getTerroristMuzzle(shooter, DEFAULT_SIM_PARAMS);
+    // Bullet angled up-right bounces off the ceiling over the shooter and hits the ally
+    const ceilY = DEFAULT_SIM_PARAMS.floorHeight;
+    const dx = ally.x - muzzle.x;
+    const dy = (ceilY - muzzle.y) + (ceilY - muzzle.y); // mirror across ceiling
+    const len = Math.hypot(dx, dy);
+    sim.bullets.push({
+      id: sim.nextBulletId++,
+      ownerId: shooter.id,
+      x: muzzle.x,
+      y: muzzle.y,
+      vx: (dx / len) * DEFAULT_SIM_PARAMS.bulletSpeed,
+      vy: (dy / len) * DEFAULT_SIM_PARAMS.bulletSpeed,
+      remainingRange: DEFAULT_SIM_PARAMS.bulletMaxRange,
+      bouncesRemaining: 1,
+      hasReflected: false,
+    });
+
+    stepTicks(sim, 40);
+    expect(ally.hp).toBe(2);
+  });
+
+  it('permite tiros do John e contra ele na escada', () => {
+    const stairX = DEFAULT_SIM_PARAMS.stairLeftX;
+    const sim = createSimulation(305, {
+      spawnFloor: 0,
+      spawnX: stairX,
+      terroristCount: 1,
+      obstacles: [],
+    });
+    const t = sim.terrorists[0];
+    (t as { floorIndex: number }).floorIndex = 0;
+    t.y = 0;
+    t.x = stairX + 0.45;
+    t.facing = -1;
+    t.patrolMinX = 0.05;
+    t.patrolMaxX = 3.9;
+    sim.john.spawnProtectionRemaining = 0;
+
+    // Climb briefly onto the stair and stop mid-stair
+    stepTicks(sim, 10, { moveX: 0, moveY: 1, jump: false });
+    expect(sim.john.onStairId).toBe('stair-left');
+
+    // John sees and shoots terrorist on floor 0 while on stair
+    stepSimulation(
+      sim,
+      { moveX: 0, moveY: 0, jump: false, fire: true, aimAngle: -0.05 },
+      DEFAULT_SIM_PARAMS,
+    );
+    stepTicks(sim, 25);
+    expect(t.hp).toBeLessThan(3);
+
+    // Terrorist can see and shoot John while John is on the stair
+    let johnHit = false;
+    for (let i = 0; i < 120; i += 1) {
+      stepSimulation(sim, { moveX: 0, moveY: 0, jump: false }, DEFAULT_SIM_PARAMS);
+      if (sim.john.hp < 3) {
+        johnHit = true;
+        break;
+      }
+    }
+    expect(johnHit).toBe(true);
+  });
+
+  it('aplica 3 pontos de vida, mortes simultâneas, abate póstumo, reposição em 5 s e população 1+19', () => {
+    const sim = createSimulation(306, {
+      spawnFloor: 0,
+      spawnX: 0.5,
+      terroristCount: 1,
+      obstacles: [],
+    });
+    const t = sim.terrorists[0];
+    (t as { floorIndex: number }).floorIndex = 0;
+    t.y = 0;
+    t.x = 1.0;
+    t.facing = -1;
+    t.hp = 1;
+    t.pauseRemaining = 10;
+    sim.john.hp = 1;
+    sim.john.spawnProtectionRemaining = 0;
+
+    const muzzleY = DEFAULT_SIM_PARAMS.johnHeight * DEFAULT_SIM_PARAMS.muzzleHeightFraction;
+    // Two opposing bullets that hit simultaneously on the same tick
+    sim.bullets.push(
+      {
+        id: sim.nextBulletId++,
+        ownerId: 'john',
+        x: 0.94,
+        y: muzzleY,
+        vx: DEFAULT_SIM_PARAMS.bulletSpeed,
+        vy: 0,
+        remainingRange: 1.5,
+        bouncesRemaining: 1,
+        hasReflected: false,
+      },
+      {
+        id: sim.nextBulletId++,
+        ownerId: t.id,
+        x: 0.56,
+        y: muzzleY,
+        vx: -DEFAULT_SIM_PARAMS.bulletSpeed,
+        vy: 0,
+        remainingRange: 1.5,
+        bouncesRemaining: 1,
+        hasReflected: false,
+      },
+    );
+
+    stepTicks(sim, 3);
+    expect(sim.john.alive).toBe(false);
+    expect(t.alive).toBe(false);
+
+    // After 3 s (180 ticks), John respawns alive with 2 s protection at an accessible spot
+    stepTicks(sim, 180);
+    expect(sim.john.alive).toBe(true);
+    expect(sim.john.hp).toBe(3);
+    expect(sim.john.spawnProtectionRemaining).toBeCloseTo(2.0, 1);
+
+    // Terrorist is still waiting (total ~3.05 s < 5 s)
+    expect(t.alive).toBe(false);
+
+    // After full 5 s since death (~120 more ticks), terrorist respawns
+    stepTicks(sim, 125);
+    expect(t.alive).toBe(true);
+    expect(t.hp).toBe(3);
+
+    // Full population soak test with fixed seed (1 John + 19 terrorists, zero duplications)
+    const full = createSimulation(999);
+    expect(full.terrorists).toHaveLength(19);
+    const initialIds = new Set(full.terrorists.map((x) => x.id));
+    expect(initialIds.size).toBe(19);
+
+    stepTicks(full, 60 * 12); // 12 seconds of active survival simulation
+    expect(full.terrorists).toHaveLength(19);
+    expect(new Set(full.terrorists.map((x) => x.id))).toEqual(initialIds);
+  });
+});

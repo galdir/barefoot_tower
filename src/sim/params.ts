@@ -74,6 +74,38 @@ export const DEFAULT_SIM_PARAMS = {
   muzzleHeightFraction: 0.62,
   /** Duration of visual hit flash (s) */
   hitFlashSec: 0.25,
+
+  /** Terrorist AI & population parameters (M1 section 5) */
+  terroristCount: 19,
+  terroristMaxHp: 3,
+  /** Patrol speed as fraction of maxWalkSpeed (60%) */
+  terroristPatrolSpeedFactor: 0.6,
+  /** Chase speed as fraction of maxWalkSpeed (100%) */
+  terroristChaseSpeedFactor: 1.0,
+  /** Random patrol pause duration bounds (s) */
+  terroristPauseMinSec: 0.5,
+  terroristPauseMaxSec: 2.0,
+  /** Wait at last known reachable position after losing sight (s) */
+  terroristInvestigateWaitSec: 2.0,
+  /** Vision cone total angle (degrees) and range (screen widths) */
+  terroristVisionConeDeg: 90,
+  terroristVisionRange: 0.75,
+  /** Initial reaction / aim windup before first shot (s) */
+  terroristReactionMinSec: 0.4,
+  terroristReactionMaxSec: 0.8,
+  /** Random angular error (+/- degrees) without lead prediction */
+  terroristAimErrorDeg: 6,
+  /** Interval between pistol shots after initial reaction (s) */
+  terroristPistolCooldownSec: 1.2,
+  /** Terrorist respawn delay after death (s) */
+  terroristRespawnDelaySec: 5.0,
+
+  /** Hearing ranges on the same floor (in screen widths) */
+  hearingRangePistol: 1.0,
+  hearingRangeMachineGun: 1.5,
+  hearingRangeExplosion: 2.0,
+  hearingRangeElevator: 1.0,
+  hearingRangeDuct: 0.5,
 } as const;
 
 export type SimParams = {

@@ -40,6 +40,55 @@ export interface TrajectoryResult {
 
 export type Facing = -1 | 1;
 
+export type TerroristAiMode = 'patrol' | 'chase' | 'investigate';
+
+export type NoiseSource = 'pistol' | 'machine_gun' | 'explosion' | 'elevator' | 'duct';
+
+export interface NoiseEvent {
+  readonly source: NoiseSource;
+  readonly floorIndex: number;
+  readonly x: number;
+}
+
+export interface TerroristState {
+  readonly id: string;
+  /** Horizontal center X in screen-width units */
+  x: number;
+  /** Feet world height in screen-width units (stays on origin floor) */
+  y: number;
+  /** Horizontal velocity (screen widths / s) */
+  vx: number;
+  facing: Facing;
+  /** Fixed 0-based origin floor index (0..4) */
+  readonly floorIndex: number;
+  /** Continuous walkable patrol interval [minX, maxX] on origin floor */
+  patrolMinX: number;
+  patrolMaxX: number;
+  hp: number;
+  maxHp: number;
+  alive: boolean;
+  /** Remaining respawn countdown after death (s) */
+  respawnRemaining: number;
+  mode: TerroristAiMode;
+  /** Remaining idle pause during patrol (s) */
+  pauseRemaining: number;
+  /** Last known reachable X position on origin floor while investigating */
+  lastKnownX: number | null;
+  /** Remaining wait time at last known position (s) */
+  investigateRemaining: number;
+  /** Remaining reaction/aim preparation before first shot (s) */
+  windupRemaining: number;
+  /** Whether the terrorist is currently winding up its first shot on target */
+  windingUp: boolean;
+  /** Remaining cooldown between pistol shots (s) */
+  fireCooldown: number;
+  /** Remaining visual hit flash timer (s) */
+  hitFlashRemaining: number;
+  /** Last death position for FX */
+  deathX: number;
+  deathY: number;
+}
+
 export interface BulletState {
   readonly id: number;
   readonly ownerId: string;
@@ -66,7 +115,8 @@ export type SimEvent =
       blockedByProtection: boolean;
     }
   | { type: 'death'; targetId: string; x: number; y: number }
-  | { type: 'respawn'; targetId: string; x: number; y: number };
+  | { type: 'respawn'; targetId: string; x: number; y: number }
+  | { type: 'noise'; source: NoiseSource; floorIndex: number; x: number };
 
 export interface StairShaft {
   readonly id: string;
@@ -198,10 +248,12 @@ export interface SimState {
   time: number;
   nextBulletId: number;
   john: JohnState;
+  terrorists: TerroristState[];
   camera: CameraState;
   building: BuildingState;
   corridor: CorridorState;
   bullets: BulletState[];
+  pendingNoises: NoiseEvent[];
   events: SimEvent[];
 }
 
