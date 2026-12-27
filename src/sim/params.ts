@@ -72,6 +72,8 @@ export const DEFAULT_SIM_PARAMS = {
   /** Pistol & survival combat parameters */
   johnMaxHp: 3,
   pistolCooldownSec: 0.3,
+  /** Slower pistol cooldown while crouched to prevent zero-risk crouch-spam in 1v1 duels (s) */
+  pistolCrouchedCooldownSec: 0.42,
   /** Input buffer window before pistol cooldown ends so quick taps/clicks are not dropped (s) */
   pistolBufferSec: 0.08,
   /** Bullet crosses 1 screen width in 0.6 s => 1/0.6 screen widths / s */
@@ -110,6 +112,12 @@ export const DEFAULT_SIM_PARAMS = {
   terroristReactionMaxSec: 0.7,
   /** Interval between pistol shots after initial reaction (s) */
   terroristPistolCooldownSec: 0.8,
+  /** Reduced interval between the 1st high shot and 1st crouched counter-attack when John is crouched on the ground (s) */
+  terroristCrouchAdaptCooldownSec: 0.5,
+  /** Readiness window after losing visual contact when leaving chase (s) */
+  terroristAlertDurationSec: 2.5,
+  /** Short aim windup when re-acquiring John while still inside the alert window (s) */
+  terroristAlertWindupSec: 0.18,
   /** Max horizontal distance (screen widths) where a terrorist plants feet to shoot with a clear line of fire */
   terroristEngageDistance: 0.35,
   /** Terrorist respawn delay after death (s) */

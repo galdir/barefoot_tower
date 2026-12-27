@@ -116,6 +116,45 @@ describe('Pistola horizontal, agachar e cobertura (ADR 0003)', () => {
     expect(state.bullets).toHaveLength(2);
   });
 
+  it('aplica cooldown de 0,42 s agachado e 0,30 s em pé, preservando shot buffer de 0,08 s', () => {
+    const state = createSimulation(14, {
+      ...DEFAULT_SIM_PARAMS,
+      spawnX: 0.5,
+      obstacles: [],
+      terroristCount: 0,
+    });
+    expect(DEFAULT_SIM_PARAMS.pistolCrouchedCooldownSec).toBe(0.42);
+
+    // Crouch and fire shot #1 -> cooldown 0.42 s (~25.2 ticks, so fires on tick 26)
+    stepSimulation(state, { moveX: 0, moveY: -1, jump: false, fire: true }, DEFAULT_SIM_PARAMS);
+    expect(state.john.crouching).toBe(true);
+    expect(state.bullets).toHaveLength(1);
+    expect(state.john.pistolCooldown).toBeCloseTo(0.42, 5);
+
+    // At 0.30 s (18 ticks), still on cooldown (must NOT fire yet)
+    stepTicks(state, 18, { moveX: 0, moveY: -1, jump: false, fire: false });
+    expect(state.john.pistolCooldown).toBeGreaterThan(0.1);
+    stepSimulation(state, { moveX: 0, moveY: -1, jump: false, fire: true }, DEFAULT_SIM_PARAMS);
+    expect(state.bullets).toHaveLength(1);
+
+    // At 0.383 s (23 ticks total), remaining = 0.0367 s <= 0.08 s buffer -> queue shot #2
+    stepTicks(state, 4, { moveX: 0, moveY: -1, jump: false, fire: false });
+    stepSimulation(state, { moveX: 0, moveY: -1, jump: false, fire: true }, DEFAULT_SIM_PARAMS);
+    expect(state.bullets).toHaveLength(1);
+    expect(state.john.pistolBufferRemaining).toBeCloseTo(DEFAULT_SIM_PARAMS.pistolBufferSec, 5);
+
+    // Advance 3 ticks (total 26 ticks = 0.433 s >= 0.42 s): buffered shot fires automatically
+    stepTicks(state, 3, { moveX: 0, moveY: -1, jump: false, fire: false });
+    expect(state.bullets).toHaveLength(2);
+    expect(state.bullets[1].shotHeight).toBe('low');
+
+    // Standing shot still uses 0.30 s cooldown
+    stepTicks(state, 30, { moveX: 0, moveY: 0, jump: false, fire: false });
+    stepSimulation(state, { moveX: 0, moveY: 0, jump: false, fire: true }, DEFAULT_SIM_PARAMS);
+    expect(state.john.crouching).toBe(false);
+    expect(state.john.pistolCooldown).toBeCloseTo(0.3, 5);
+  });
+
   it('enfileira disparo no shot buffer de 0,08 s e descarta intenção ao morrer ou entrar em transporte', () => {
     const state = createSimulation(11, {
       ...DEFAULT_SIM_PARAMS,

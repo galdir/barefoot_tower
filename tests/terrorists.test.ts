@@ -457,6 +457,7 @@ describe('Terroristas e combate contra IA — combate, fogo amigo e reposições
     crateSim.john.grounded = true;
     crateShooter.windingUp = true;
     crateShooter.windupRemaining = 0.5;
+    crateShooter.jumpShotCooldown = DEFAULT_SIM_PARAMS.terroristJumpShotCooldownSec;
     stepSimulation(crateSim, { moveX: 0, moveY: 0, jump: false }, DEFAULT_SIM_PARAMS);
     expect(crateShooter.vx).toBeCloseTo(DEFAULT_SIM_PARAMS.maxWalkSpeed, 5);
     expect(crateShooter.x).toBeGreaterThan(1.05);
@@ -506,6 +507,126 @@ describe('Terroristas e combate contra IA — combate, fogo amigo e reposições
     // John stands up: terrorist immediately stands back up
     stepSimulation(sim, { moveX: 0, moveY: 0, jump: false }, DEFAULT_SIM_PARAMS);
     expect(t.crouching).toBe(false);
+  });
+
+  it('contra-ataca agachado em 0,50 s após o 1º tiro alto contra John agachado no chão', () => {
+    expect(DEFAULT_SIM_PARAMS.terroristCrouchAdaptCooldownSec).toBe(0.5);
+
+    const sim = createSimulation(315, {
+      spawnFloor: 0,
+      spawnX: 0.85,
+      terroristCount: 1,
+      obstacles: [],
+    });
+    const t = sim.terrorists[0];
+    placeTerrorist(t, 0, 0.55, 1, {
+      patrolMinX: 0.55,
+      patrolMaxX: 0.55,
+      pauseRemaining: 0,
+      mode: 'patrol',
+    });
+    sim.john.spawnProtectionRemaining = 0;
+    sim.john.hp = 10;
+    sim.john.maxHp = 10;
+
+    const shots: Array<{ tick: number; height: string }> = [];
+    for (let i = 0; i < 180; i += 1) {
+      stepSimulation(sim, { moveX: 0, moveY: -1, jump: false }, DEFAULT_SIM_PARAMS);
+      for (const ev of sim.events) {
+        if (ev.type === 'shot' && ev.ownerId === t.id) {
+          shots.push({ tick: sim.tick, height: ev.shotHeight });
+        }
+      }
+      if (shots.length >= 3) break;
+    }
+
+    expect(shots.length).toBeGreaterThanOrEqual(3);
+    expect(shots[0].height).toBe('high');
+    expect(shots[1].height).toBe('low');
+    expect(shots[2].height).toBe('low');
+
+    // Interval between 1st high shot and 1st crouched counter-attack is ~0.50 s (30 ticks)
+    const adaptIntervalSec = (shots[1].tick - shots[0].tick) * DEFAULT_SIM_PARAMS.fixedDt;
+    expect(adaptIntervalSec).toBeGreaterThanOrEqual(0.5 - 0.02);
+    expect(adaptIntervalSec).toBeLessThanOrEqual(0.5 + 0.04);
+
+    // Subsequent crouched shots use standard 0.80 s pistol cooldown
+    const followUpIntervalSec = (shots[2].tick - shots[1].tick) * DEFAULT_SIM_PARAMS.fixedDt;
+    expect(followUpIntervalSec).toBeGreaterThanOrEqual(0.8 - 0.02);
+    expect(followUpIntervalSec).toBeLessThanOrEqual(0.8 + 0.04);
+  });
+
+  it('entra em alerta por 2,5 s ao perder visão, pune peek-shooting com windup de 0,18 s e expira após 2,5 s', () => {
+    expect(DEFAULT_SIM_PARAMS.terroristAlertDurationSec).toBe(2.5);
+    expect(DEFAULT_SIM_PARAMS.terroristAlertWindupSec).toBe(0.18);
+
+    const deskX = 0.82;
+    const sim = createSimulation(316, {
+      spawnFloor: 0,
+      spawnX: deskX + DEFAULT_SIM_PARAMS.deskWidth + 0.08,
+      terroristCount: 1,
+      obstacles: [
+        {
+          id: 'desk-peek',
+          kind: 'desk',
+          material: 'wood',
+          x: deskX,
+          y: 0,
+          width: DEFAULT_SIM_PARAMS.deskWidth,
+          height: DEFAULT_SIM_PARAMS.deskHeight,
+        },
+      ],
+    });
+    const t = sim.terrorists[0];
+    placeTerrorist(t, 0, deskX - 0.12, 1, {
+      patrolMinX: deskX - 0.12,
+      patrolMaxX: deskX - 0.12,
+      pauseRemaining: 0,
+      mode: 'chase',
+    });
+    t.openingShotFired = true;
+    t.windingUp = false;
+    t.fireCooldown = 0;
+
+    sim.john.spawnProtectionRemaining = 0;
+    sim.john.hp = 10;
+    sim.john.maxHp = 10;
+
+    // 1. John crouches behind the desk -> terrorist loses line of sight, enters investigate with 2.5 s alert
+    stepSimulation(sim, { moveX: 0, moveY: -1, jump: false }, DEFAULT_SIM_PARAMS);
+    expect(t.mode).toBe('investigate');
+    expect(t.crouching).toBe(false);
+    expect(t.alertRemaining).toBeCloseTo(2.5, 5);
+    expect(t.openingShotFired).toBe(true);
+
+    // 2. Wait 1.0 s (still inside 2.5 s alert window), then John peeks (stands up) behind the desk
+    stepTicks(sim, 60, { moveX: 0, moveY: -1, jump: false });
+    expect(t.alertRemaining).toBeGreaterThan(1.4);
+    expect(t.openingShotFired).toBe(true);
+
+    stepSimulation(sim, { moveX: 0, moveY: 0, jump: false }, DEFAULT_SIM_PARAMS);
+    expect(t.mode).toBe('chase');
+    expect(t.windingUp).toBe(true);
+    expect(t.windupRemaining).toBeCloseTo(0.18 - DEFAULT_SIM_PARAMS.fixedDt, 5);
+    expect(t.openingShotFired).toBe(true);
+    expect(t.alertRemaining).toBe(0);
+
+    // 3. John ducks back behind the desk and stays hidden past the full 2.5 s alert window
+    stepSimulation(sim, { moveX: 0, moveY: -1, jump: false }, DEFAULT_SIM_PARAMS);
+    expect(t.mode).toBe('investigate');
+    expect(t.alertRemaining).toBeCloseTo(2.5, 5);
+    stepTicks(sim, 151, { moveX: 0, moveY: -1, jump: false });
+    expect(t.alertRemaining).toBe(0);
+    expect(t.openingShotFired).toBe(false);
+
+    // 4. John stands up again in front of the terrorist after alert expired -> full reaction windup (0.4..0.7 s)
+    t.facing = 1;
+    stepSimulation(sim, { moveX: 0, moveY: 0, jump: false }, DEFAULT_SIM_PARAMS);
+    expect(t.mode).toBe('chase');
+    expect(t.windupRemaining).toBeGreaterThanOrEqual(
+      DEFAULT_SIM_PARAMS.terroristReactionMinSec - DEFAULT_SIM_PARAMS.fixedDt - 1e-6,
+    );
+    expect(t.windupRemaining).toBeLessThanOrEqual(DEFAULT_SIM_PARAMS.terroristReactionMaxSec + 1e-6);
   });
 
   it('permite abate póstumo por bala disparada antes da morte do terrorista', () => {
@@ -946,7 +1067,7 @@ describe('Terroristas e combate contra IA — combate, fogo amigo e reposições
     expect(sim.john.hp).toBe(2);
   });
 
-  it('avança até a base da caixa e executa jump-shot telegrafado que acerta John agachado no ápice sem cruzar obstáculo', () => {
+  it('executa jump-shot imediato dentro de 0,35 tela sem encostar na base e avança durante o cooldown ou além de 0,35 tela', () => {
     for (const kind of ['crate', 'metal_crate'] as const) {
       const crateX = 1.0;
       const crateRight = crateX + DEFAULT_SIM_PARAMS.crateWidth;
@@ -969,7 +1090,8 @@ describe('Terroristas e combate contra IA — combate, fogo amigo e reposições
       });
       const t = sim.terrorists[0];
       const baseX = crateX - DEFAULT_SIM_PARAMS.johnWidth / 2;
-      placeTerrorist(t, 0, crateX - 0.16, 1, {
+      const startX = crateX - 0.16; // dist to John (1.055) is 0.215 <= 0.35
+      placeTerrorist(t, 0, startX, 1, {
         patrolMinX: 0.1,
         patrolMaxX: baseX,
         pauseRemaining: 0,
@@ -997,12 +1119,12 @@ describe('Terroristas e combate contra IA — combate, fogo amigo e reposições
         expect(t.crouching).toBe(false);
         if (t.jumpShotTelegraphRemaining > 0) {
           sawTelegraph = true;
-          expect(t.x).toBeCloseTo(baseX, 5);
+          expect(t.x).toBeCloseTo(startX, 5);
           expect(t.vx).toBe(0);
         }
         if (t.jumpShotActive) {
           sawAirborne = true;
-          expect(t.x).toBeCloseTo(baseX, 5);
+          expect(t.x).toBeCloseTo(startX, 5);
         }
         if (t.y > maxTerroristY) maxTerroristY = t.y;
         for (const ev of sim.events) {
@@ -1024,8 +1146,48 @@ describe('Terroristas e combate contra IA — combate, fogo amigo e reposições
       );
       expect(sim.john.hp).toBe(2);
       expect(t.y).toBeCloseTo(0, 6);
-      expect(t.x).toBeCloseTo(baseX, 5);
+      expect(t.x).toBeCloseTo(startX, 5);
+      expect(t.jumpShotCooldown).toBeGreaterThan(0);
+
+      // During the 1.2 s jump-shot cooldown, terrorist advances toward the platform base at 100% speed
+      stepSimulation(sim, { moveX: 0, moveY: -1, jump: false }, DEFAULT_SIM_PARAMS);
+      expect(t.vx).toBeCloseTo(DEFAULT_SIM_PARAMS.maxWalkSpeed, 5);
+      expect(t.x).toBeGreaterThan(startX);
     }
+
+    // Beyond 0.35 screen width, terrorist advances at 100% speed before starting telegraph
+    const crateX = 1.0;
+    const farSim = createSimulation(413, {
+      spawnFloor: 0,
+      spawnX: crateX + DEFAULT_SIM_PARAMS.crateWidth * 0.5,
+      terroristCount: 1,
+      obstacles: [
+        {
+          id: 'far-crate',
+          kind: 'metal_crate',
+          material: 'metal',
+          x: crateX,
+          y: 0,
+          width: DEFAULT_SIM_PARAMS.crateWidth,
+          height: DEFAULT_SIM_PARAMS.crateHeight,
+        },
+      ],
+    });
+    const farT = farSim.terrorists[0];
+    placeTerrorist(farT, 0, crateX - 0.5, 1, {
+      patrolMinX: 0.1,
+      patrolMaxX: crateX - DEFAULT_SIM_PARAMS.johnWidth / 2,
+      pauseRemaining: 0,
+      mode: 'chase',
+    });
+    farSim.john.spawnProtectionRemaining = 0;
+    farSim.john.y = DEFAULT_SIM_PARAMS.crateHeight;
+    farSim.john.grounded = true;
+    farSim.john.standingOnId = 'far-crate';
+    stepSimulation(farSim, { moveX: 0, moveY: -1, jump: false }, DEFAULT_SIM_PARAMS);
+    expect(farT.jumpShotTelegraphRemaining).toBe(0);
+    expect(farT.vx).toBeCloseTo(DEFAULT_SIM_PARAMS.maxWalkSpeed, 5);
+    expect(farT.x).toBeGreaterThan(crateX - 0.5);
   });
 
   it('respeita aliado na linha de tiro elevada no ápice e cancela telegrafia/salto por stagger ou perda de visão', () => {

@@ -271,6 +271,7 @@ export function createTerrorists(
       facing,
       crouching: false,
       openingShotFired: false,
+      alertRemaining: 0,
       floorIndex,
       patrolMinX: bounds.minX,
       patrolMaxX: bounds.maxX,
@@ -746,6 +747,7 @@ export function stepTerrorists(
     t.hitFlashRemaining = decrementTimer(t.hitFlashRemaining, dt);
     t.fireCooldown = decrementTimer(t.fireCooldown, dt);
     t.jumpShotCooldown = decrementTimer(t.jumpShotCooldown, dt);
+    t.alertRemaining = decrementTimer(t.alertRemaining, dt);
 
     if (!t.alive) {
       t.vx = 0;
@@ -762,6 +764,7 @@ export function stepTerrorists(
         t.facing = randFloat(state, 0, 1) < 0.5 ? -1 : 1;
         t.crouching = false;
         t.openingShotFired = false;
+        t.alertRemaining = 0;
         t.hp = t.maxHp;
         t.alive = true;
         t.respawnRemaining = 0;
@@ -796,6 +799,7 @@ export function stepTerrorists(
       t.windupRemaining = 0;
       t.crouching = false;
       t.openingShotFired = false;
+      t.alertRemaining = 0;
       t.burstRemaining = 0;
       t.burstShotTimer = 0;
       resetJumpShot(t, floor.baseY);
@@ -869,14 +873,21 @@ export function stepTerrorists(
       t.lastKnownX = Math.max(t.patrolMinX, Math.min(t.patrolMaxX, john.x));
 
       if (!wasChasing || wasStaggered) {
+        const isAlertReacquire = !wasStaggered && t.alertRemaining > TIMER_EPS;
         t.crouching = false;
-        t.openingShotFired = false;
         t.windingUp = true;
-        t.windupRemaining = randFloat(
-          state,
-          params.terroristReactionMinSec,
-          params.terroristReactionMaxSec,
-        );
+        if (isAlertReacquire) {
+          // Preserve openingShotFired and use short windup to punish peek-shooting
+          t.windupRemaining = params.terroristAlertWindupSec;
+        } else {
+          t.openingShotFired = false;
+          t.windupRemaining = randFloat(
+            state,
+            params.terroristReactionMinSec,
+            params.terroristReactionMaxSec,
+          );
+        }
+        t.alertRemaining = 0;
       }
 
       // Face toward John
@@ -924,27 +935,28 @@ export function stepTerrorists(
           continue;
         }
 
+        const inEngageRange = targetDist <= params.terroristEngageDistance + EPS;
+        if (inEngageRange && t.jumpShotCooldown <= TIMER_EPS) {
+          const apexCheck = checkApexLineOfFire(t, aimAngle, terrorists, floor, targetDist, params);
+          if (!apexCheck.allyBlocked && !apexCheck.obstacleBlocked) {
+            t.vx = 0;
+            t.jumpShotTelegraphRemaining = params.terroristJumpShotTelegraphSec;
+            t.windingUp = false;
+            continue;
+          }
+        }
+
         const dir: Facing = dxToJohn >= 0 ? 1 : -1;
         const targetBound = dir > 0 ? t.patrolMaxX : t.patrolMinX;
         const atPlatformBase = Math.abs(t.x - targetBound) <= EPS;
-        const inEngageRange = targetDist <= params.terroristEngageDistance + EPS;
-
-        // First advance at 100% speed until pressed against the base of the platform (blind spot).
+        // Advance at 100% speed toward the base only beyond engage range, during cooldown, or when apex line is blocked.
         if (!atPlatformBase) {
           const nextX = t.x + dir * chaseSpeed * dt;
           const clamped = Math.max(t.patrolMinX, Math.min(t.patrolMaxX, nextX));
           t.vx = (clamped - t.x) / dt;
           t.x = clamped;
-          continue;
-        }
-
-        t.vx = 0;
-        if (inEngageRange && t.jumpShotCooldown <= TIMER_EPS) {
-          const apexCheck = checkApexLineOfFire(t, aimAngle, terrorists, floor, targetDist, params);
-          if (!apexCheck.allyBlocked && !apexCheck.obstacleBlocked) {
-            t.jumpShotTelegraphRemaining = params.terroristJumpShotTelegraphSec;
-            t.windingUp = false;
-          }
+        } else {
+          t.vx = 0;
         }
         continue;
       }
@@ -1008,23 +1020,28 @@ export function stepTerrorists(
           t.windingUp = false;
           t.fireCooldown = params.machineGunTerroristBurstCooldownSec;
         } else if (!allyBlocked) {
+          const isOpeningAgainstCrouched = !t.openingShotFired && john.crouching && johnOnFloorLevel;
           fireTerroristPistol(state, t, params);
           t.openingShotFired = true;
           t.windingUp = false;
-          t.fireCooldown = params.terroristPistolCooldownSec;
+          t.fireCooldown = isOpeningAgainstCrouched
+            ? params.terroristCrouchAdaptCooldownSec
+            : params.terroristPistolCooldownSec;
         }
       }
       continue;
     }
 
-    // Lost visual contact with John: stand back up, cancel jump-shot telegraph, and reset opening shot state
+    // Lost visual contact with John: enter alert window (preserving openingShotFired), stand up, cancel jump-shot telegraph
     if (t.mode === 'chase') {
       t.mode = 'investigate';
       t.crouching = false;
-      t.openingShotFired = false;
       t.windingUp = false;
       t.jumpShotTelegraphRemaining = 0;
       t.investigateRemaining = params.terroristInvestigateWaitSec;
+      t.alertRemaining = params.terroristAlertDurationSec;
+    } else if (t.alertRemaining <= TIMER_EPS) {
+      t.openingShotFired = false;
     }
 
     if (t.mode === 'investigate') {

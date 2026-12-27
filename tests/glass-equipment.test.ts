@@ -381,7 +381,7 @@ describe('Terrorist vest bypass on low shots and headshots', () => {
       vx: 0,
       facing: -1,
       crouching: false,
-      mode: 'patrol',
+      mode: 'chase',
       pauseRemaining: 10,
       patrolMinX: 1.2,
       patrolMaxX: 1.6,
@@ -389,7 +389,8 @@ describe('Terrorist vest bypass on low shots and headshots', () => {
       maxHp: 3,
       vest: 3,
       alive: true,
-      windingUp: false,
+      windingUp: true,
+      windupRemaining: 10,
       fireCooldown: 10,
     });
     state.terrorists = [terr];
@@ -439,7 +440,7 @@ describe('Terrorist vest bypass on low shots and headshots', () => {
       vx: 0,
       facing: -1,
       crouching: false,
-      mode: 'patrol',
+      mode: 'chase',
       pauseRemaining: 10,
       patrolMinX: 1.2,
       patrolMaxX: 1.6,
@@ -447,7 +448,8 @@ describe('Terrorist vest bypass on low shots and headshots', () => {
       maxHp: 3,
       vest: 3,
       alive: true,
-      windingUp: false,
+      windingUp: true,
+      windupRemaining: 10,
       fireCooldown: 10,
     });
     state.terrorists = [terr];
@@ -557,7 +559,7 @@ describe('Terrorist vest bypass on low shots and headshots', () => {
       vx: 0,
       facing: -1,
       crouching: false,
-      mode: 'patrol',
+      mode: 'chase',
       pauseRemaining: 10,
       patrolMinX: 1.2,
       patrolMaxX: 1.6,
@@ -565,7 +567,8 @@ describe('Terrorist vest bypass on low shots and headshots', () => {
       maxHp: 3,
       vest: 3,
       alive: true,
-      windingUp: false,
+      windingUp: true,
+      windupRemaining: 10,
       fireCooldown: 10,
     });
     state.terrorists = [terr];
@@ -619,5 +622,72 @@ describe('Terrorist vest bypass on low shots and headshots', () => {
     expect(vestAbsorbEvents).toBe(1);
     expect(state.john.vest).toBe(2);
     expect(state.john.hp).toBe(3);
+  });
+
+  it('absorbs low shots with vest when the terrorist is crouched, while headshots still bypass vest', () => {
+    const state = createSimulation(1606);
+    state.building.floors[0].obstacles = [];
+    state.building.floors[0].glassPatches = [];
+    const terr = state.terrorists[0];
+    placeJohn(state, 0, 1.0);
+    state.john.facing = 1;
+
+    Object.assign(terr, {
+      floorIndex: 0,
+      x: 1.35,
+      y: 0,
+      vx: 0,
+      facing: -1,
+      crouching: true,
+      openingShotFired: true,
+      mode: 'chase',
+      pauseRemaining: 10,
+      patrolMinX: 1.35,
+      patrolMaxX: 1.35,
+      hp: 3,
+      maxHp: 3,
+      vest: 3,
+      alive: true,
+      windingUp: false,
+      fireCooldown: 10,
+    });
+    state.terrorists = [terr];
+
+    // 1. John crouched fires a low shot into crouched terrorist -> absorbed by vest
+    let vestAbsorbEvents = 0;
+    stepSimulation(state, { moveX: 0, moveY: -1, jump: false, fire: true });
+    for (let tick = 0; tick < 30 && terr.vest === 3; tick += 1) {
+      stepSimulation(state, { moveX: 0, moveY: -1, jump: false, fire: false });
+      for (const ev of state.events) {
+        if (ev.type === 'vest_absorb' && ev.targetId === terr.id) vestAbsorbEvents += 1;
+      }
+    }
+    expect(vestAbsorbEvents).toBe(1);
+    expect(terr.vest).toBe(2);
+    expect(terr.hp).toBe(3);
+
+    // 2. Headshot on a crouched terrorist still bypasses vest and damages HP directly
+    const crouchH = DEFAULT_SIM_PARAMS.johnHeight * DEFAULT_SIM_PARAMS.crouchHeightFraction;
+    const headY = terr.y + crouchH * (DEFAULT_SIM_PARAMS.vestTopFraction + 0.1);
+    state.bullets.push({
+      id: state.nextBulletId++,
+      ownerId: 'john',
+      x: 1.15,
+      y: headY,
+      vx: DEFAULT_SIM_PARAMS.bulletSpeed,
+      vy: 0,
+      remainingRange: DEFAULT_SIM_PARAMS.bulletMaxRange,
+      shotHeight: 'low',
+    });
+    let headshotAbsorbs = 0;
+    for (let tick = 0; tick < 30 && terr.hp === 3; tick += 1) {
+      stepSimulation(state, { moveX: 0, moveY: -1, jump: false, fire: false });
+      for (const ev of state.events) {
+        if (ev.type === 'vest_absorb' && ev.targetId === terr.id) headshotAbsorbs += 1;
+      }
+    }
+    expect(headshotAbsorbs).toBe(0);
+    expect(terr.vest).toBe(2);
+    expect(terr.hp).toBe(2);
   });
 });

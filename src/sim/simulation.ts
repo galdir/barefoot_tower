@@ -573,6 +573,7 @@ export function stepSimulation(
                 t.windupRemaining = 0;
                 t.crouching = false;
                 t.openingShotFired = false;
+                t.alertRemaining = 0;
                 resetJumpShot(t, floorBaseY);
                 state.events.push({
                   type: 'stagger',
@@ -809,7 +810,7 @@ function tryFirePistol(state: SimState, params: SimParams): void {
 
   // Attacking cancels spawn protection immediately and consumes any buffered shot
   john.spawnProtectionRemaining = 0;
-  john.pistolCooldown = params.pistolCooldownSec;
+  john.pistolCooldown = john.crouching ? params.pistolCrouchedCooldownSec : params.pistolCooldownSec;
   john.pistolBufferRemaining = 0;
 
   const bullet: BulletState = {
@@ -1012,7 +1013,7 @@ function stepBullets(state: SimState, dt: number, params: SimParams): void {
           const terr = terrorists[bestHit.terroristIdx];
           const terrHeight = terr.crouching ? crouchH : params.johnHeight;
           const isHeadshot = bestHit.y - terr.y > terrHeight * params.vestTopFraction;
-          const bypassVest = b.shotHeight === 'low' || isHeadshot;
+          const bypassVest = (b.shotHeight === 'low' && !terr.crouching) || isHeadshot;
           const res = applyBallisticOrExplosiveDamage(
             state,
             terr,

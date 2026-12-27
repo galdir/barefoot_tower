@@ -99,6 +99,8 @@ export interface TerroristState {
   crouching: boolean;
   /** Whether the terrorist has fired its opening standing shot in this visual encounter */
   openingShotFired: boolean;
+  /** Remaining readiness window after losing visual contact leaving chase (s) */
+  alertRemaining: number;
   /** Fixed 0-based origin floor index (0..4) */
   readonly floorIndex: number;
   /** Continuous walkable patrol interval [minX, maxX] on origin floor */
