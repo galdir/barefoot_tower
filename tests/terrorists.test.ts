@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_SIM_PARAMS,
+  applySimulatedExplosion,
   canTerroristSeeJohn,
   createSimulation,
   emitNoise,
@@ -666,5 +667,128 @@ describe('Terroristas e combate contra IA — combate, fogo amigo e reposições
     stepTicks(full, 60 * 12); // 12 seconds of active survival simulation
     expect(full.terrorists).toHaveLength(19);
     expect(new Set(full.terrorists.map((x) => x.id))).toEqual(initialIds);
+  });
+
+  it('quebra caixa de madeira em 3 tiros ou explosão, libera patrulha e preserva caixa de metal indestrutível', () => {
+    const sim = createSimulation(401, {
+      spawnFloor: 0,
+      spawnX: 0.4,
+      terroristCount: 1,
+      obstacles: [
+        { id: 'wood-1', kind: 'crate', material: 'wood', x: 0.9, y: 0, width: DEFAULT_SIM_PARAMS.crateWidth, height: DEFAULT_SIM_PARAMS.crateHeight },
+        { id: 'metal-1', kind: 'metal_crate', material: 'metal', x: 2.0, y: 0, width: DEFAULT_SIM_PARAMS.crateWidth, height: DEFAULT_SIM_PARAMS.crateHeight },
+      ],
+    });
+    const floor = sim.building.floors[0];
+    const t = sim.terrorists[0];
+    placeTerrorist(t, 0, 1.35, -1, {
+      patrolMinX: 0.9 + DEFAULT_SIM_PARAMS.crateWidth + DEFAULT_SIM_PARAMS.johnWidth / 2,
+      patrolMaxX: 2.0 - DEFAULT_SIM_PARAMS.johnWidth / 2,
+      pauseRemaining: 0,
+      mode: 'patrol',
+    });
+
+    // Shots 1 and 2 damage wood crate without destroying it
+    for (let s = 1; s <= 2; s += 1) {
+      sim.john.pistolCooldown = 0;
+      stepSimulation(sim, { moveX: 0, jump: false, fire: true }, DEFAULT_SIM_PARAMS);
+      stepTicks(sim, 30);
+      const wood = floor.obstacles.find((o) => o.id === 'wood-1');
+      expect(wood).toBeDefined();
+      expect(wood?.hp).toBe(3 - s);
+    }
+
+    // Shot 3 breaks wood crate, frees patrol bounds, and clears line of sight
+    sim.john.pistolCooldown = 0;
+    stepSimulation(sim, { moveX: 0, jump: false, fire: true }, DEFAULT_SIM_PARAMS);
+    let sawBreak = false;
+    for (let i = 0; i < 30; i += 1) {
+      stepSimulation(sim, { moveX: 0, jump: false }, DEFAULT_SIM_PARAMS);
+      if (sim.events.some((e) => e.type === 'crate_break' && e.obstacleId === 'wood-1')) {
+        sawBreak = true;
+      }
+    }
+    expect(sawBreak).toBe(true);
+    expect(floor.obstacles.find((o) => o.id === 'wood-1')).toBeUndefined();
+    expect(t.patrolMinX).toBeLessThan(0.9);
+
+    // Metal crate absorbs 4 direct shots and an inner-band explosion without breaking
+    sim.john.x = 1.65;
+    sim.john.facing = 1;
+    for (let s = 0; s < 4; s += 1) {
+      sim.john.pistolCooldown = 0;
+      stepSimulation(sim, { moveX: 0, jump: false, fire: true }, DEFAULT_SIM_PARAMS);
+      stepTicks(sim, 25);
+    }
+    applySimulatedExplosion(sim, 0, 1.98, 0.05, 'grenade', DEFAULT_SIM_PARAMS.explosionRadius, DEFAULT_SIM_PARAMS);
+    expect(floor.obstacles.find((o) => o.id === 'metal-1')).toBeDefined();
+
+    // Explosion also destroys an intact wood crate in the inner band (3 dmg)
+    const expSim = createSimulation(402, {
+      spawnFloor: 4,
+      terroristCount: 0,
+      obstacles: [
+        { id: 'wood-exp', kind: 'crate', material: 'wood', x: 1.0, y: 0, width: DEFAULT_SIM_PARAMS.crateWidth, height: DEFAULT_SIM_PARAMS.crateHeight },
+      ],
+    });
+    applySimulatedExplosion(expSim, 0, 0.99, 0.05, 'grenade', DEFAULT_SIM_PARAMS.explosionRadius, DEFAULT_SIM_PARAMS);
+    expect(expSim.building.floors[0].obstacles.find((o) => o.id === 'wood-exp')).toBeUndefined();
+  });
+
+  it('atordoa terrorista por 0,7 s ao aterrissar de um salto sobre ele, interrompe tiro e reinicia preparação', () => {
+    const sim = createSimulation(403, {
+      spawnFloor: 0,
+      spawnX: 1.0,
+      terroristCount: 1,
+      obstacles: [],
+    });
+    const t = sim.terrorists[0];
+    placeTerrorist(t, 0, 1.0, 1, {
+      patrolMinX: 0.2,
+      patrolMaxX: 3.5,
+      pauseRemaining: 0,
+      mode: 'chase',
+    });
+    t.windingUp = true;
+    t.windupRemaining = 0.05;
+    t.openingShotFired = true;
+    sim.john.spawnProtectionRemaining = 0;
+    sim.john.hp = 10;
+    sim.john.maxHp = 10;
+
+    // Put John airborne directly above terrorist, descending (vy < 0)
+    sim.john.x = 1.0;
+    sim.john.y = 0.005;
+    sim.john.vy = -0.35;
+    sim.john.grounded = false;
+    sim.john.standingOnId = null;
+
+    stepSimulation(sim, { moveX: 0, jump: false }, DEFAULT_SIM_PARAMS);
+    expect(sim.john.grounded).toBe(true);
+    expect(t.staggerRemaining).toBeCloseTo(DEFAULT_SIM_PARAMS.terroristStaggerDurationSec - DEFAULT_SIM_PARAMS.fixedDt, 5);
+    expect(t.vx).toBe(0);
+    expect(t.windingUp).toBe(false);
+    expect(t.openingShotFired).toBe(false);
+    expect(sim.events.some((e) => e.type === 'stagger' && e.targetId === t.id)).toBe(true);
+
+    const startX = t.x;
+    let shotsDuringStagger = 0;
+    // Stay standing on the same spot for 0.65 s (39 ticks): terrorist must remain stunned and NOT re-trigger stagger
+    for (let i = 0; i < 39; i += 1) {
+      stepSimulation(sim, { moveX: 0, jump: false }, DEFAULT_SIM_PARAMS);
+      expect(t.staggerRemaining).toBeGreaterThan(0);
+      expect(t.x).toBeCloseTo(startX, 6);
+      if (sim.events.some((e) => e.type === 'shot' && e.ownerId === t.id)) {
+        shotsDuringStagger += 1;
+      }
+      expect(sim.events.some((e) => e.type === 'stagger')).toBe(false);
+    }
+    expect(shotsDuringStagger).toBe(0);
+
+    // Step 3 more ticks (total 42 ticks = 0.7 s): terrorist recovers and restarts windup before firing
+    stepTicks(sim, 3);
+    expect(t.staggerRemaining).toBe(0);
+    expect(t.windingUp).toBe(true);
+    expect(t.windupRemaining).toBeGreaterThan(0.3);
   });
 });

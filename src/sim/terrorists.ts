@@ -42,6 +42,87 @@ export function corridorForFloor(floor: FloorState): CorridorState {
   };
 }
 
+/**
+ * Recomputes continuous patrol bounds for every terrorist on `floorIndex`.
+ * Called when a destructible wood crate breaks and opens the corridor.
+ */
+export function recomputeFloorPatrolBounds(
+  state: SimState,
+  floorIndex: number,
+  params: SimParams = DEFAULT_SIM_PARAMS,
+): void {
+  const floor = state.building.floors[floorIndex];
+  if (!floor) return;
+  for (const t of state.terrorists) {
+    if (t.floorIndex !== floorIndex) continue;
+    const bounds = computePatrolBounds(floor, t.x, params);
+    t.patrolMinX = bounds.minX;
+    t.patrolMaxX = bounds.maxX;
+  }
+}
+
+/**
+ * Applies ballistic or explosive damage to a destructible wood crate (`kind === 'crate'`).
+ * Metal crates, desks, and closed doors are indestructible and ignored.
+ * Returns true if the crate was damaged.
+ */
+export function damageCrateObstacle(
+  state: SimState,
+  floorIndex: number,
+  obstacleId: string,
+  damage: number,
+  hitX: number,
+  hitY: number,
+  params: SimParams = DEFAULT_SIM_PARAMS,
+): boolean {
+  const amount = Math.max(0, Math.round(damage));
+  if (amount <= 0) return false;
+  const floor = state.building.floors[floorIndex];
+  if (!floor) return false;
+  const idx = floor.obstacles.findIndex((o) => o.id === obstacleId);
+  if (idx === -1) return false;
+  const obs = floor.obstacles[idx];
+  if (obs.kind !== 'crate') return false;
+
+  const maxHp = obs.maxHp ?? params.crateMaxHp;
+  const currentHp = obs.hp ?? maxHp;
+  const nextHp = Math.max(0, currentHp - amount);
+  obs.hp = nextHp;
+
+  state.events.push({
+    type: 'crate_hit',
+    obstacleId: obs.id,
+    x: hitX,
+    y: hitY,
+    remainingHp: nextHp,
+    maxHp,
+  });
+
+  if (nextHp <= 0) {
+    floor.obstacles.splice(idx, 1);
+    if (state.john.floorIndex === floorIndex) {
+      state.corridor = corridorForFloor(floor);
+      if (state.john.standingOnId === obs.id) {
+        state.john.standingOnId = null;
+        state.john.grounded = false;
+        state.john.crouching = false;
+        state.john.vy = 0;
+      }
+    }
+    state.events.push({
+      type: 'crate_break',
+      obstacleId: obs.id,
+      floorIndex,
+      x: obs.x,
+      y: obs.y,
+      width: obs.width,
+      height: obs.height,
+    });
+    recomputeFloorPatrolBounds(state, floorIndex, params);
+  }
+  return true;
+}
+
 function getClampedTargetY(
   john: JohnState,
   floor: FloorState,
@@ -194,6 +275,7 @@ export function createTerrorists(
       windingUp: false,
       fireCooldown: 0,
       hitFlashRemaining: 0,
+      staggerRemaining: 0,
       vest: hasVest ? params.vestMaxDurability : 0,
       deathX: clampedX,
       deathY: floor.baseY,
@@ -498,6 +580,7 @@ function processNoises(
     for (const t of state.terrorists) {
       if (!t.alive) continue;
       if (t.floorIndex !== noise.floorIndex) continue;
+      if (t.staggerRemaining > TIMER_EPS) continue;
       if (t.mode === 'chase') continue; // Already visually locked on John
       const dist = Math.abs(noise.x - t.x);
       if (dist <= range + EPS) {
@@ -561,9 +644,21 @@ export function stepTerrorists(
         t.windingUp = false;
         t.fireCooldown = 0;
         t.hitFlashRemaining = 0;
+        t.staggerRemaining = 0;
         t.vest = randFloat(state, 0, 1) < params.vestSpawnChance ? params.vestMaxDurability : 0;
         state.events.push({ type: 'respawn', targetId: t.id, x: t.x, y: t.y });
       }
+      continue;
+    }
+
+    const wasStaggered = t.staggerRemaining > TIMER_EPS;
+    t.staggerRemaining = decrementTimer(t.staggerRemaining, dt);
+    if (t.staggerRemaining > TIMER_EPS) {
+      t.vx = 0;
+      t.windingUp = false;
+      t.windupRemaining = 0;
+      t.crouching = false;
+      t.openingShotFired = false;
       continue;
     }
 
@@ -577,7 +672,7 @@ export function stepTerrorists(
       t.investigateRemaining = 0;
       t.lastKnownX = Math.max(t.patrolMinX, Math.min(t.patrolMaxX, john.x));
 
-      if (!wasChasing) {
+      if (!wasChasing || wasStaggered) {
         t.crouching = false;
         t.openingShotFired = false;
         t.windingUp = true;

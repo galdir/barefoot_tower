@@ -19,6 +19,7 @@ import {
   TIMER_EPS,
   corridorForFloor,
   createTerrorists,
+  damageCrateObstacle,
   decrementTimer,
   emitNoise,
   pickJohnRespawnPoint,
@@ -520,6 +521,31 @@ export function stepSimulation(
           john.standingOnId = landedId;
           john.jumpElapsed = 0;
           john.coyoteTimeRemaining = 0;
+
+          // Stomp stagger: descending from a jump (prevVy < 0) and landing overlapping a living terrorist
+          if (prevVy < 0) {
+            for (const t of state.terrorists) {
+              if (!t.alive || t.floorIndex !== floorIndex) continue;
+              const overlapsX = Math.abs(john.x - t.x) < params.johnWidth;
+              const sameGroundLevel = Math.abs(landedSurfaceY - t.y) <= EPS;
+              if (overlapsX && sameGroundLevel) {
+                t.staggerRemaining = params.terroristStaggerDurationSec;
+                t.vx = 0;
+                t.windingUp = false;
+                t.windupRemaining = 0;
+                t.crouching = false;
+                t.openingShotFired = false;
+                state.events.push({
+                  type: 'stagger',
+                  targetId: t.id,
+                  x: t.x,
+                  y: t.y + params.johnHeight,
+                  duration: params.terroristStaggerDurationSec,
+                });
+              }
+            }
+          }
+
           // If jump was buffered just before landing, trigger it on this landing tick
           if (john.jumpBufferRemaining > TIMER_EPS) {
             john.vy = initialVelocity;
@@ -799,6 +825,9 @@ function stepBullets(state: SimState, dt: number, params: SimParams): void {
         b.y = geoHit.y;
         b.remainingRange -= geoHit.distance;
         distLeft -= geoHit.distance;
+        if (geoHit.material === 'wood') {
+          damageCrateObstacle(state, bulletFloor.index, geoHit.surfaceId, 1, geoHit.x, geoHit.y, params);
+        }
         state.events.push({
           type: 'absorb',
           x: geoHit.x,

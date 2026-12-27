@@ -28,26 +28,76 @@ function floorObstaclesFor(floorIndex: number, baseY: number, params: SimParams)
       return [
         { id: `f${f}-desk-1`, kind: 'desk', material: 'wood', x: 1.32, y: baseY, width: dw, height: dh },
         { id: `f${f}-metal-1`, kind: 'metal_crate', material: 'metal', x: 2.38, y: baseY, width: cw, height: ch },
-        { id: `f${f}-desk-2`, kind: 'desk', material: 'wood', x: 3.16, y: baseY, width: dw, height: dh },
+        {
+          id: `f${f}-crate-1`,
+          kind: 'crate',
+          material: 'wood',
+          x: 3.22,
+          y: baseY,
+          width: cw,
+          height: ch,
+          hp: params.crateMaxHp,
+          maxHp: params.crateMaxHp,
+        },
       ];
     case 1:
       return [
         { id: `f${f}-desk-1`, kind: 'desk', material: 'wood', x: 0.62, y: baseY, width: dw, height: dh },
-        { id: `f${f}-crate-1`, kind: 'crate', material: 'wood', x: 1.48, y: baseY, width: cw, height: ch },
+        {
+          id: `f${f}-crate-1`,
+          kind: 'crate',
+          material: 'wood',
+          x: 1.48,
+          y: baseY,
+          width: cw,
+          height: ch,
+          hp: params.crateMaxHp,
+          maxHp: params.crateMaxHp,
+        },
         { id: `f${f}-metal-1`, kind: 'metal_crate', material: 'metal', x: 2.48, y: baseY, width: cw, height: ch },
         { id: `f${f}-desk-2`, kind: 'desk', material: 'wood', x: 3.20, y: baseY, width: dw, height: dh },
       ];
     case 2:
       return [
-        { id: `f${f}-crate-1`, kind: 'crate', material: 'wood', x: 0.68, y: baseY, width: cw, height: ch },
+        {
+          id: `f${f}-crate-1`,
+          kind: 'crate',
+          material: 'wood',
+          x: 0.68,
+          y: baseY,
+          width: cw,
+          height: ch,
+          hp: params.crateMaxHp,
+          maxHp: params.crateMaxHp,
+        },
         { id: `f${f}-metal-1`, kind: 'metal_crate', material: 'metal', x: 1.44, y: baseY, width: cw, height: ch },
         { id: `f${f}-desk-1`, kind: 'desk', material: 'wood', x: 2.34, y: baseY, width: dw, height: dh },
-        { id: `f${f}-crate-2`, kind: 'crate', material: 'wood', x: 3.22, y: baseY, width: cw, height: ch },
+        {
+          id: `f${f}-crate-2`,
+          kind: 'crate',
+          material: 'wood',
+          x: 3.22,
+          y: baseY,
+          width: cw,
+          height: ch,
+          hp: params.crateMaxHp,
+          maxHp: params.crateMaxHp,
+        },
       ];
     case 3:
       return [
         { id: `f${f}-desk-1`, kind: 'desk', material: 'wood', x: 0.62, y: baseY, width: dw, height: dh },
-        { id: `f${f}-crate-1`, kind: 'crate', material: 'wood', x: 1.46, y: baseY, width: cw, height: ch },
+        {
+          id: `f${f}-crate-1`,
+          kind: 'crate',
+          material: 'wood',
+          x: 1.46,
+          y: baseY,
+          width: cw,
+          height: ch,
+          hp: params.crateMaxHp,
+          maxHp: params.crateMaxHp,
+        },
         { id: `f${f}-desk-2`, kind: 'desk', material: 'wood', x: 2.36, y: baseY, width: dw, height: dh },
         { id: `f${f}-metal-1`, kind: 'metal_crate', material: 'metal', x: 3.22, y: baseY, width: cw, height: ch },
       ];
@@ -55,7 +105,17 @@ function floorObstaclesFor(floorIndex: number, baseY: number, params: SimParams)
       return [
         { id: `f${f}-metal-1`, kind: 'metal_crate', material: 'metal', x: 0.68, y: baseY, width: cw, height: ch },
         { id: `f${f}-desk-1`, kind: 'desk', material: 'wood', x: 1.38, y: baseY, width: dw, height: dh },
-        { id: `f${f}-crate-1`, kind: 'crate', material: 'wood', x: 2.46, y: baseY, width: cw, height: ch },
+        {
+          id: `f${f}-crate-1`,
+          kind: 'crate',
+          material: 'wood',
+          x: 2.46,
+          y: baseY,
+          width: cw,
+          height: ch,
+          hp: params.crateMaxHp,
+          maxHp: params.crateMaxHp,
+        },
         { id: `f${f}-desk-2`, kind: 'desk', material: 'wood', x: 3.18, y: baseY, width: dw, height: dh },
       ];
   }
@@ -188,7 +248,16 @@ export function buildBuilding(
 
     const obstacles =
       i === 0 && customFloor0Obstacles
-        ? customFloor0Obstacles.map((o) => ({ ...o, y: o.y + baseY }))
+        ? customFloor0Obstacles.map((o) =>
+            o.kind === 'crate'
+              ? {
+                  ...o,
+                  y: o.y + baseY,
+                  maxHp: o.maxHp ?? params.crateMaxHp,
+                  hp: o.hp ?? o.maxHp ?? params.crateMaxHp,
+                }
+              : { ...o, y: o.y + baseY },
+          )
         : floorObstaclesFor(i, baseY, params);
 
     // Candidate spawn X coordinates well clear of stairs, elevator, ducts, and default obstacles

@@ -280,4 +280,24 @@ describe('Primeiro corredor jogável — simulação', () => {
     expect(maxY).toBeGreaterThan(expectedApex - 0.02);
     expect(state.john.floorIndex).toBe(0);
   });
+
+  it('restaura todas as caixas de madeira intactas ao reiniciar a rodada', () => {
+    const first = createSimulation(777, { spawnFloor: 0, spawnX: 2.75, terroristCount: 0 });
+    const floor0 = first.building.floors[0];
+    const wood = floor0.obstacles.find((o) => o.kind === 'crate');
+    expect(wood).toBeDefined();
+    for (let s = 0; s < 3; s += 1) {
+      first.john.pistolCooldown = 0;
+      stepSimulation(first, { moveX: 0, jump: false, fire: true }, DEFAULT_SIM_PARAMS);
+      for (let i = 0; i < 30; i += 1) {
+        stepSimulation(first, { moveX: 0, jump: false }, DEFAULT_SIM_PARAMS);
+      }
+    }
+    expect(floor0.obstacles.find((o) => o.id === wood!.id)).toBeUndefined();
+
+    const restarted = createSimulation(777, { spawnFloor: 0, spawnX: 2.75, terroristCount: 0 });
+    const restoredWood = restarted.building.floors[0].obstacles.find((o) => o.id === wood!.id);
+    expect(restoredWood).toBeDefined();
+    expect(restoredWood?.hp).toBe(DEFAULT_SIM_PARAMS.crateMaxHp);
+  });
 });

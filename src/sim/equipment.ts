@@ -1,6 +1,7 @@
 import { DEFAULT_SIM_PARAMS, deriveJumpKinematics, type SimParams } from './params.js';
 import { nextRandom } from './rng.js';
 import { raycastCorridor } from './geometry.js';
+import { damageCrateObstacle } from './terrorists.js';
 import type {
   FloorState,
   GlassPatch,
@@ -575,6 +576,30 @@ export function applySimulatedExplosion(
       }
       results.push({ targetId: terr.id, ...res });
     }
+  }
+
+  // Damage destructible wood crates within blast radius (ignoring self-occlusion)
+  const crateHits: Array<{ id: string; dmg: number; hitX: number; hitY: number }> = [];
+  for (const obs of floor.obstacles) {
+    if (obs.kind !== 'crate') continue;
+    const closestX = Math.max(obs.x, Math.min(centerX, obs.x + obs.width));
+    const closestY = Math.max(obs.y, Math.min(centerY, obs.y + obs.height));
+    const dx = closestX - centerX;
+    const dy = closestY - centerY;
+    const dist = Math.hypot(dx, dy);
+    const dmg = computeBandDamage(dist);
+    if (dmg <= 0) continue;
+    let occluded = false;
+    if (dist > EPS) {
+      const hit = raycastCorridor(centerX, centerY, dx / dist, dy / dist, dist, corridor);
+      occluded = hit !== null && hit.surfaceId !== obs.id && hit.distance < dist - EPS;
+    }
+    if (!occluded) {
+      crateHits.push({ id: obs.id, dmg, hitX: closestX, hitY: closestY });
+    }
+  }
+  for (const ch of crateHits) {
+    damageCrateObstacle(state, floorIndex, ch.id, ch.dmg, ch.hitX, ch.hitY, params);
   }
 
   return results;

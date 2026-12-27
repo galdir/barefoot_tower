@@ -64,7 +64,10 @@ export const DEFAULT_SIM_PARAMS = {
   deskWidth: 0.22,
   deskHeight: 0.095,
   crateWidth: 0.11,
-  crateHeight: 0.13,
+  /** Calibrated so ground high shots (0.1088) stay blocked while crouched shots from atop (0.155) hit standing targets (0.16) */
+  crateHeight: 0.115,
+  /** Destructible wood crate hit points (metal crates remain indestructible) */
+  crateMaxHp: 3,
 
   /** Pistol & survival combat parameters */
   johnMaxHp: 3,
@@ -78,7 +81,7 @@ export const DEFAULT_SIM_PARAMS = {
   respawnDelaySec: 3,
   /** Spawn/respawn invulnerability period (s) */
   spawnProtectionSec: 2,
-  /** Relative height of standing chest muzzle from feet (0.16 * 0.68 = 0.1088 > deskHeight 0.095, < crateHeight 0.13) */
+  /** Relative height of standing chest muzzle from feet (0.16 * 0.68 = 0.1088 > deskHeight 0.095, < crateHeight 0.115) */
   muzzleHeightFraction: 0.68,
   /** Relative height of crouched leg-level muzzle from feet (0.16 * 0.25 = 0.04 < deskHeight 0.095) */
   crouchedMuzzleHeightFraction: 0.25,
@@ -107,6 +110,8 @@ export const DEFAULT_SIM_PARAMS = {
   terroristPistolCooldownSec: 1.2,
   /** Terrorist respawn delay after death (s) */
   terroristRespawnDelaySec: 5.0,
+  /** Stagger duration when John lands on a living terrorist from a jump (s) */
+  terroristStaggerDurationSec: 0.7,
 
   /** Hearing ranges on the same floor (in screen widths) */
   hearingRangePistol: 1.0,

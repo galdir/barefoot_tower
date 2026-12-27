@@ -255,6 +255,82 @@ describe('Pistola horizontal, agachar e cobertura (ADR 0003)', () => {
     expect(state.bullets).toHaveLength(0);
   });
 
+  it('calibra crateHeight em 0,115: bloqueia tiro alto do chão mas permite tiro agachado de cima da caixa acertar terrorista em pé', () => {
+    expect(DEFAULT_SIM_PARAMS.crateHeight).toBe(0.115);
+
+    const crateX = 1.0;
+    const state = createSimulation(22, {
+      ...DEFAULT_SIM_PARAMS,
+      spawnX: crateX + DEFAULT_SIM_PARAMS.crateWidth / 2,
+      obstacles: [
+        {
+          id: 'metal-1',
+          kind: 'metal_crate',
+          material: 'metal',
+          x: crateX,
+          y: 0,
+          width: DEFAULT_SIM_PARAMS.crateWidth,
+          height: DEFAULT_SIM_PARAMS.crateHeight,
+        },
+      ],
+      terroristCount: 1,
+    });
+    const t = state.terrorists[0];
+    (t as { floorIndex: number }).floorIndex = 0;
+    t.y = 0;
+    t.x = 1.45;
+    t.facing = -1;
+    t.patrolMinX = 1.45;
+    t.patrolMaxX = 1.45;
+    t.pauseRemaining = 10;
+    t.vest = 0;
+    t.hp = 3;
+
+    // 1. Standing high shot (0.1088) and crouched low shot (0.04) from the ground are both blocked by the 0.115 crate
+    state.bullets.push({
+      id: state.nextBulletId++,
+      ownerId: 'enemy',
+      x: 0.7,
+      y: DEFAULT_SIM_PARAMS.johnHeight * DEFAULT_SIM_PARAMS.muzzleHeightFraction,
+      vx: DEFAULT_SIM_PARAMS.bulletSpeed,
+      vy: 0,
+      remainingRange: 1.5,
+      shotHeight: 'high',
+    });
+    stepTicks(state, 20);
+    expect(state.bullets).toHaveLength(0);
+
+    state.bullets.push({
+      id: state.nextBulletId++,
+      ownerId: 'enemy',
+      x: 0.7,
+      y: DEFAULT_SIM_PARAMS.johnHeight * DEFAULT_SIM_PARAMS.crouchedMuzzleHeightFraction,
+      vx: DEFAULT_SIM_PARAMS.bulletSpeed,
+      vy: 0,
+      remainingRange: 1.5,
+      shotHeight: 'low',
+    });
+    stepTicks(state, 20);
+    expect(state.bullets).toHaveLength(0);
+
+    // 2. John crouched on top of the crate fires at 0.115 + 0.04 = 0.155, hitting standing terrorist (0.16)
+    state.john.x = crateX + DEFAULT_SIM_PARAMS.crateWidth / 2;
+    state.john.y = DEFAULT_SIM_PARAMS.crateHeight;
+    state.john.grounded = true;
+    state.john.standingOnId = 'metal-1';
+    state.john.facing = 1;
+    stepSimulation(state, { moveX: 0, moveY: -1, jump: false, fire: true }, DEFAULT_SIM_PARAMS);
+    expect(state.john.crouching).toBe(true);
+    expect(state.bullets).toHaveLength(1);
+    expect(state.bullets[0].shotHeight).toBe('low');
+    expect(state.bullets[0].y).toBeCloseTo(0.155, 5);
+    expect(state.bullets[0].y).toBeGreaterThan(DEFAULT_SIM_PARAMS.crateHeight);
+    expect(state.bullets[0].y).toBeLessThan(DEFAULT_SIM_PARAMS.johnHeight);
+
+    stepTicks(state, 25, { moveX: 0, moveY: -1, jump: false });
+    expect(t.hp).toBe(2);
+  });
+
   it('permite desviar de tiro baixo com um salto', () => {
     const state = createSimulation(21, {
       ...DEFAULT_SIM_PARAMS,

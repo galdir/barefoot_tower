@@ -15,6 +15,10 @@ export interface Obstacle {
   readonly y: number;
   readonly width: number;
   readonly height: number;
+  /** Remaining hit points for destructible wood crates */
+  hp?: number;
+  /** Maximum hit points for destructible wood crates */
+  readonly maxHp?: number;
 }
 
 export interface Vec2 {
@@ -116,6 +120,8 @@ export interface TerroristState {
   fireCooldown: number;
   /** Remaining visual hit flash timer (s) */
   hitFlashRemaining: number;
+  /** Remaining stagger timer after John lands on the terrorist from a jump (s) */
+  staggerRemaining: number;
   /** Current vest durability (0..3); absorbs ballistic/explosive damage */
   vest: number;
   /** Last death position for FX */
@@ -171,6 +177,24 @@ export interface DuctTripState {
 export type SimEvent =
   | { type: 'shot'; ownerId: string; x: number; y: number; angle: number; shotHeight: ShotHeight }
   | { type: 'absorb'; x: number; y: number; material: SurfaceMaterial }
+  | {
+      type: 'crate_hit';
+      obstacleId: string;
+      x: number;
+      y: number;
+      remainingHp: number;
+      maxHp: number;
+    }
+  | {
+      type: 'crate_break';
+      obstacleId: string;
+      floorIndex: number;
+      x: number;
+      y: number;
+      width: number;
+      height: number;
+    }
+  | { type: 'stagger'; targetId: string; x: number; y: number; duration: number }
   | {
       type: 'hit';
       targetId: string;
@@ -275,7 +299,7 @@ export interface FloorState {
   readonly width: number;
   readonly baseY: number;
   readonly height: number;
-  readonly obstacles: readonly Obstacle[];
+  obstacles: Obstacle[];
   readonly elevator: ElevatorAccess;
   readonly duct: DuctAccess;
   readonly spawnPoints: readonly number[];

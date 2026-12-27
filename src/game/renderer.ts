@@ -233,6 +233,43 @@ export async function createGameRenderer(
           expiresAt: simTime + 0.35,
           duration: 0.35,
         });
+      } else if (ev.type === 'crate_hit') {
+        sparks.push({
+          x: ev.x,
+          y: ev.y,
+          color: 0xd49c5d,
+          radius: 0.024,
+          expiresAt: simTime + 0.18,
+          duration: 0.18,
+        });
+      } else if (ev.type === 'crate_break') {
+        const cx = ev.x + ev.width * 0.5;
+        const cy = ev.y + ev.height * 0.5;
+        const offsets = [
+          [-0.03, 0.02, 0xc88d4f],
+          [0.03, 0.03, 0x9a6b38],
+          [-0.02, -0.02, 0xe0b27c],
+          [0.025, -0.015, 0x7d5329],
+        ] as const;
+        for (const [ox, oy, color] of offsets) {
+          sparks.push({
+            x: cx + ox,
+            y: cy + oy,
+            color,
+            radius: 0.028,
+            expiresAt: simTime + 0.38,
+            duration: 0.38,
+          });
+        }
+      } else if (ev.type === 'stagger') {
+        sparks.push({
+          x: ev.x,
+          y: ev.y,
+          color: 0xffd166,
+          radius: 0.04,
+          expiresAt: simTime + 0.3,
+          duration: 0.3,
+        });
       }
     }
   };
@@ -613,17 +650,40 @@ function drawObstacles(
         width: 2,
       });
     } else {
-      // Wooden crate with cross-brace
-      gfx.rect(sx, sy, sw, sh).fill(0x9a6b38);
+      // Destructible wooden crate with cross-brace and progressive crack visuals
+      const maxHp = obs.maxHp ?? DEFAULT_SIM_PARAMS.crateMaxHp;
+      const hp = obs.hp ?? maxHp;
+      const dmgStage = Math.max(0, maxHp - hp);
+      const outerFill = dmgStage >= 2 ? 0x734b24 : dmgStage === 1 ? 0x885c2e : 0x9a6b38;
+      const innerFill = dmgStage >= 2 ? 0x8c5f30 : dmgStage === 1 ? 0xa16f39 : 0xb27e43;
+      gfx.rect(sx, sy, sw, sh).fill(outerFill);
       const border = Math.max(3, Math.min(sw, sh) * 0.12);
       gfx.rect(sx, sy, sw, sh).stroke({ color: 0x593a1a, width: 2 });
-      gfx.rect(sx + border, sy + border, sw - border * 2, sh - border * 2).fill(0xb27e43);
+      gfx.rect(sx + border, sy + border, sw - border * 2, sh - border * 2).fill(innerFill);
       gfx.moveTo(sx + border, sy + border)
         .lineTo(sx + sw - border, sy + sh - border)
         .stroke({ color: 0x6e4820, width: 2.5 });
       gfx.moveTo(sx + sw - border, sy + border)
         .lineTo(sx + border, sy + sh - border)
         .stroke({ color: 0x6e4820, width: 2.5 });
+      if (dmgStage >= 1) {
+        gfx
+          .moveTo(sx + sw * 0.28, sy + sh * 0.18)
+          .lineTo(sx + sw * 0.48, sy + sh * 0.44)
+          .lineTo(sx + sw * 0.38, sy + sh * 0.68)
+          .stroke({ color: 0x2a1808, width: 2 });
+      }
+      if (dmgStage >= 2) {
+        gfx
+          .moveTo(sx + sw * 0.72, sy + sh * 0.2)
+          .lineTo(sx + sw * 0.56, sy + sh * 0.5)
+          .lineTo(sx + sw * 0.76, sy + sh * 0.8)
+          .stroke({ color: 0x1e1005, width: 2.5 });
+        gfx
+          .moveTo(sx + sw * 0.15, sy + sh * 0.56)
+          .lineTo(sx + sw * 0.46, sy + sh * 0.52)
+          .stroke({ color: 0x1e1005, width: 2 });
+      }
     }
   }
 }
@@ -876,9 +936,12 @@ function drawTerrorists(
     if (cx < -w * 2 || cx > viewW + w * 2) continue;
     const dir = t.facing;
     const hurt = t.hitFlashRemaining > 0;
+    const staggered = t.staggerRemaining > 0;
+    const stunShake = staggered ? Math.sin(state.time * 42 + t.x * 10) * 2.5 : 0;
+    const drawCx = cx + stunShake;
 
     // Ground shadow
-    gfx.ellipse(cx, feetY + 2, w * 0.52, Math.max(2, w * 0.13)).fill({
+    gfx.ellipse(drawCx, feetY + 2, w * 0.52, Math.max(2, w * 0.13)).fill({
       color: 0x000000,
       alpha: 0.32,
     });
@@ -887,8 +950,8 @@ function drawTerrorists(
     const stride = isMoving ? Math.sin(state.time * (t.mode === 'chase' ? 14 : 9) + t.x * 5) * w * 0.22 : 0;
 
     // Distinct dark tactical outfit & boots (unlike barefoot white-tank-top John)
-    const jacket = hurt ? 0xff6b78 : t.mode === 'chase' ? 0x5c2c35 : 0x3b4252;
-    const jacketShade = hurt ? 0xd94452 : t.mode === 'chase' ? 0x3f1d24 : 0x2a303c;
+    const jacket = hurt ? 0xff6b78 : staggered ? 0x6b5b2a : t.mode === 'chase' ? 0x5c2c35 : 0x3b4252;
+    const jacketShade = hurt ? 0xd94452 : staggered ? 0x4a3e1c : t.mode === 'chase' ? 0x3f1d24 : 0x2a303c;
     const pants = 0x1e2430;
     const boots = 0x11151d;
     const skin = hurt ? 0xffa6ad : 0xd9a786;
@@ -899,19 +962,19 @@ function drawTerrorists(
     const bootW = w * 0.36;
 
     // Back leg + boot
-    const backLegX = cx - stride - legW / 2;
+    const backLegX = drawCx - stride - legW / 2;
     gfx.rect(backLegX, legTop, legW, h * 0.34).fill(0x161b24);
     gfx.rect(backLegX + (dir > 0 ? 0 : legW - bootW), feetY - bootH, bootW, bootH).fill(boots);
 
     // Front leg + boot
-    const frontLegX = cx + stride - legW / 2;
+    const frontLegX = drawCx + stride - legW / 2;
     gfx.rect(frontLegX, legTop, legW, h * 0.34).fill(pants);
     gfx.rect(frontLegX + (dir > 0 ? 0 : legW - bootW), feetY - bootH, bootW, bootH).fill(boots);
 
     // Torso (dark tactical jacket)
     const torsoW = w * 0.74;
     const torsoH = h * 0.36;
-    const torsoX = cx - torsoW / 2;
+    const torsoX = drawCx - torsoW / 2;
     const torsoY = feetY - h * 0.76;
     gfx.rect(torsoX, torsoY, torsoW, torsoH).fill(jacket);
     gfx.rect(torsoX + (dir > 0 ? 0 : torsoW * 0.68), torsoY, torsoW * 0.32, torsoH).fill(jacketShade);
@@ -924,7 +987,7 @@ function drawTerrorists(
 
     // Weapon arm & pistol
     const muzzle = getTerroristMuzzle(t, params);
-    const muzzleX = toScreenX(muzzle.x);
+    const muzzleX = toScreenX(muzzle.x) + stunShake;
     const muzzleY = toScreenY(muzzle.y);
     const armLen = w * 0.4;
     const gunLen = w * 0.46;
@@ -940,15 +1003,27 @@ function drawTerrorists(
     // Head with dark balaclava/cap silhouette
     const headW = w * 0.56;
     const headH = h * 0.24;
-    const headX = cx - headW / 2;
+    const headX = drawCx - headW / 2;
     const headY = torsoY - headH;
     gfx.rect(headX, headY, headW, headH).fill(skin);
     gfx.rect(headX - 1, headY - 2, headW + 2, headH * 0.45).fill(0x232936);
 
     const eyeX = dir > 0 ? headX + headW * 0.65 : headX + headW * 0.18;
     gfx.rect(eyeX, headY + headH * 0.52, Math.max(2, headW * 0.16), Math.max(2, headH * 0.15)).fill(
-      t.mode === 'chase' ? 0xff4d5a : 0x11151d,
+      staggered ? 0xffd166 : t.mode === 'chase' ? 0xff4d5a : 0x11151d,
     );
+
+    // Orbiting stun indicator above head while staggered
+    if (staggered) {
+      const orbitY = headY - 8;
+      const orbitRx = w * 0.42;
+      for (let s = 0; s < 3; s += 1) {
+        const ang = state.time * 10 + (s * Math.PI * 2) / 3;
+        const sx = drawCx + Math.cos(ang) * orbitRx;
+        const sy = orbitY + Math.sin(ang) * 3;
+        gfx.circle(sx, sy, Math.max(2, w * 0.09)).fill({ color: 0xffd166, alpha: 0.95 });
+      }
+    }
 
     // Subtle windup indicator flash at muzzle right before firing (no health bars)
     if (t.windingUp) {
