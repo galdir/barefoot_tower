@@ -289,6 +289,9 @@ export function createTerrorists(
       fireCooldown: 0,
       hitFlashRemaining: 0,
       staggerRemaining: 0,
+      flinchRemaining: 0,
+      indicator: null,
+      indicatorRemaining: 0,
       jumpShotTelegraphRemaining: 0,
       jumpShotElapsed: 0,
       jumpShotActive: false,
@@ -677,6 +680,8 @@ function processNoises(
         if (Math.abs(noise.x - t.x) > EPS) {
           t.facing = noise.x >= t.x ? 1 : -1;
         }
+        t.indicator = 'question';
+        t.indicatorRemaining = params.terroristIndicatorDurationSec;
       }
     }
   }
@@ -781,6 +786,11 @@ export function stepTerrorists(
 
   for (const t of terrorists) {
     t.hitFlashRemaining = decrementTimer(t.hitFlashRemaining, dt);
+    t.flinchRemaining = decrementTimer(t.flinchRemaining, dt);
+    t.indicatorRemaining = decrementTimer(t.indicatorRemaining, dt);
+    if (t.indicatorRemaining <= TIMER_EPS) {
+      t.indicator = null;
+    }
     t.fireCooldown = decrementTimer(t.fireCooldown, dt);
     t.jumpShotCooldown = decrementTimer(t.jumpShotCooldown, dt);
     t.alertRemaining = decrementTimer(t.alertRemaining, dt);
@@ -813,6 +823,9 @@ export function stepTerrorists(
         t.fireCooldown = 0;
         t.hitFlashRemaining = 0;
         t.staggerRemaining = 0;
+        t.flinchRemaining = 0;
+        t.indicator = null;
+        t.indicatorRemaining = 0;
         resetJumpShot(t, floor.baseY);
         t.jumpShotCooldown = 0;
         t.vest = randFloat(state, 0, 1) < params.vestSpawnChance ? params.vestMaxDurability : 0;
@@ -836,9 +849,18 @@ export function stepTerrorists(
       t.crouching = false;
       t.openingShotFired = false;
       t.alertRemaining = 0;
+      t.flinchRemaining = 0;
+      t.indicator = null;
+      t.indicatorRemaining = 0;
       t.burstRemaining = 0;
       t.burstShotTimer = 0;
       resetJumpShot(t, floor.baseY);
+      continue;
+    }
+
+    // Brief tactile flinch on direct HP hit (pauses ground advance without resetting windup, openingShotFired, or freezing mid-air jump-shot physics)
+    if (t.flinchRemaining > TIMER_EPS && !t.jumpShotActive) {
+      t.vx = 0;
       continue;
     }
 
@@ -929,6 +951,8 @@ export function stepTerrorists(
         const isAlertReacquire = !wasStaggered && t.alertRemaining > TIMER_EPS;
         t.crouching = false;
         t.windingUp = true;
+        t.indicator = 'exclamation';
+        t.indicatorRemaining = params.terroristIndicatorDurationSec;
         if (isAlertReacquire) {
           // Preserve openingShotFired and use short windup to punish peek-shooting
           t.windupRemaining = params.terroristAlertWindupSec;

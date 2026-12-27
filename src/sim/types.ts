@@ -40,6 +40,8 @@ export type Facing = -1 | 1;
 
 export type TerroristAiMode = 'patrol' | 'chase' | 'investigate';
 
+export type TerroristIndicatorKind = 'question' | 'exclamation';
+
 export type NoiseSource = 'pistol' | 'machine_gun' | 'explosion' | 'elevator' | 'duct';
 
 export interface NoiseEvent {
@@ -128,6 +130,12 @@ export interface TerroristState {
   hitFlashRemaining: number;
   /** Remaining stagger timer after John lands on the terrorist from a jump (s) */
   staggerRemaining: number;
+  /** Remaining tactile flinch timer after taking direct HP damage (s) */
+  flinchRemaining: number;
+  /** Active visual indicator above terrorist head (? on noise, ! on chase/windup) */
+  indicator: TerroristIndicatorKind | null;
+  /** Remaining duration for the active visual indicator (s) */
+  indicatorRemaining: number;
   /** Remaining telegraph windup before starting an in-place jump-shot (s) */
   jumpShotTelegraphRemaining: number;
   /** Elapsed time in the current vertical jump-shot hop (s) */
@@ -401,6 +409,8 @@ export interface JohnState {
   floorIndex: number;
   /** Active stair shaft ID when attached to a stair, otherwise null */
   onStairId: string | null;
+  /** Accumulated idle time while stopped mid-stair outside a landing (s) */
+  stairIdleTimer: number;
   /** Whether John is currently crouched (immobile, low profile, fires low shots) */
   crouching: boolean;
   grounded: boolean;

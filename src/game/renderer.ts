@@ -10,6 +10,7 @@ import {
   type SimEvent,
   type SimParams,
   type SimState,
+  type TerroristIndicatorKind,
 } from '../sim/index.js';
 
 export interface RendererHandle {
@@ -970,8 +971,10 @@ function drawTerrorists(
     const dir = t.facing;
     const hurt = t.hitFlashRemaining > 0;
     const staggered = t.staggerRemaining > 0;
+    const flinching = t.flinchRemaining > 0;
     const stunShake = staggered ? Math.sin(state.time * 42 + t.x * 10) * 2.5 : 0;
-    const drawCx = cx + stunShake;
+    const flinchRecoil = flinching && !staggered ? -t.facing * Math.max(2, w * 0.08) : 0;
+    const drawCx = cx + stunShake + flinchRecoil;
 
     // Ground shadow stays anchored on the floor slab during jump-shots
     const lift = Math.max(0, t.y - floorBaseY);
@@ -1086,10 +1089,58 @@ function drawTerrorists(
       });
     }
 
+    // Crisp AI state indicators (?, !) and grenade-throw telegraph above head
+    const indicatorActive = !staggered && t.indicator !== null && t.indicatorRemaining > 0;
+    const aboutToThrowGrenade =
+      !staggered &&
+      t.specialWeapon === 'grenade' &&
+      t.specialAmmo > 0 &&
+      t.mode === 'chase' &&
+      t.windingUp;
+    if (aboutToThrowGrenade) {
+      const pulse = 0.5 + 0.5 * Math.sin(state.time * 32);
+      const gy = headY - (indicatorActive ? 26 : 12) - pulse * 2.5;
+      const gr = Math.max(4.5, w * 0.15);
+      gfx.circle(drawCx, gy, gr).fill(pulse > 0.5 ? 0xff8c42 : 0x6b8f4e);
+      gfx.circle(drawCx, gy, gr).stroke({ color: 0x0b1020, width: 1.5 });
+      gfx.circle(drawCx, gy - gr * 0.85, 2).fill(0xffd166);
+    }
+    if (indicatorActive) {
+      const pop = Math.min(1, t.indicatorRemaining / 0.15);
+      const indAlpha = Math.max(0.25, pop);
+      const indY = headY - (telegraphingJump ? 22 : 12);
+      drawAiIndicator(gfx, drawCx, indY, t.indicator!, indAlpha);
+    }
+
     // Local red arrow above the terrorist carrying the unique machine gun
     if (t.specialWeapon === 'machine_gun' && t.specialAmmo > 0) {
-      drawRedArrow(gfx, cx, feetY - h - 10, state.time);
+      drawRedArrow(gfx, cx, feetY - h - (indicatorActive ? 26 : 10), state.time);
     }
+  }
+}
+
+function drawAiIndicator(
+  gfx: Graphics,
+  cx: number,
+  cy: number,
+  kind: TerroristIndicatorKind,
+  alpha: number,
+) {
+  const color = kind === 'exclamation' ? 0xff5a36 : 0xffd166;
+  const r = 8;
+  gfx.circle(cx, cy, r).fill({ color: 0x0b1020, alpha: alpha * 0.85 });
+  gfx.circle(cx, cy, r).stroke({ color, width: 1.8, alpha });
+
+  if (kind === 'exclamation') {
+    gfx.rect(cx - 1.3, cy - 5.2, 2.6, 6.2).fill({ color, alpha });
+    gfx.rect(cx - 1.3, cy + 2.4, 2.6, 2.5).fill({ color, alpha });
+  } else {
+    // Crisp vector question mark
+    gfx
+      .arc(cx, cy - 2.3, 2.8, Math.PI, Math.PI * 0.15, false)
+      .stroke({ color, width: 2, alpha });
+    gfx.rect(cx - 1.1, cy - 0.1, 2.2, 2.4).fill({ color, alpha });
+    gfx.rect(cx - 1.2, cy + 3.2, 2.4, 2.2).fill({ color, alpha });
   }
 }
 

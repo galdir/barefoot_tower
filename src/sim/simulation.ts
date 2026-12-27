@@ -165,6 +165,7 @@ export function createSimulation(seed: number, options?: SimulationOptions): Sim
       facing: 1,
       floorIndex: spawnFloorIndex,
       onStairId: null,
+      stairIdleTimer: 0,
       crouching: false,
       grounded: true,
       standingOnId: 'floor',
@@ -256,6 +257,7 @@ function findObstacleById(obstacles: readonly Obstacle[], id: string | 'floor' |
 
 function detachFromStair(john: SimState['john'], floorY: number, floorIndex: number): void {
   john.onStairId = null;
+  john.stairIdleTimer = 0;
   john.crouching = false;
   john.y = floorY;
   john.vy = 0;
@@ -313,6 +315,7 @@ export function stepSimulation(
     john.vy = 0;
     john.crouching = false;
     john.onStairId = null;
+    john.stairIdleTimer = 0;
     john.elevatorTrip = null;
     john.ductTrip = null;
     john.contextualAction = null;
@@ -364,6 +367,7 @@ export function stepSimulation(
         const canGoDown = moveY < -STAIR_INPUT_DEADZONE && john.y > stairMinY + EPS;
         if (canGoUp || canGoDown) {
           john.onStairId = candidate.stair.id;
+          john.stairIdleTimer = 0;
           john.crouching = false;
           john.x = candidate.accessX;
           john.y = currentFloorY;
@@ -407,6 +411,7 @@ export function stepSimulation(
       } else {
         john.vx = 0;
         if (Math.abs(moveY) > STAIR_INPUT_DEADZONE) {
+          john.stairIdleTimer = 0;
           john.vy = moveY * climbSpeed;
           const targetY = Math.max(stairMinY, Math.min(stairMaxY, john.y + john.vy * dt));
           const pos = getStairPositionAtY(activeStair, targetY, moveY);
@@ -424,13 +429,39 @@ export function stepSimulation(
             john.y = pos.y;
           }
         } else {
-          // Stopped mid-stair: can turn left/right and fire horizontally
-          john.vy = 0;
+          // Stopped mid-stair: can turn left/right and fire horizontally briefly.
+          // After stairMaxMidStopSec outside a landing, smoothly slide down to the lower landing.
           if (Math.abs(moveX) > STAIR_INPUT_DEADZONE) {
             john.facing = moveX > 0 ? 1 : -1;
           }
-          const pos = getStairPositionAtY(activeStair, john.y, 1);
-          john.x = pos.x;
+          let autoSliding = false;
+          if (alignedWithFloor && john.stairIdleTimer < params.stairMaxMidStopSec - TIMER_EPS) {
+            john.stairIdleTimer = 0;
+          } else {
+            john.stairIdleTimer += dt;
+            if (john.stairIdleTimer >= params.stairMaxMidStopSec - TIMER_EPS) {
+              autoSliding = true;
+              const lowerFloorIdx = Math.max(
+                activeStair.bottomFloor,
+                Math.floor((john.y - EPS) / building.floorHeight),
+              );
+              const lowerFloorY = lowerFloorIdx * building.floorHeight;
+              john.vy = -climbSpeed * params.stairAutoSlideSpeedFactor;
+              const targetY = Math.max(lowerFloorY, john.y + john.vy * dt);
+              const pos = getStairPositionAtY(activeStair, targetY, -1);
+              john.x = pos.x;
+              if (targetY <= lowerFloorY + EPS) {
+                detachFromStair(john, lowerFloorY, lowerFloorIdx);
+              } else {
+                john.y = pos.y;
+              }
+            }
+          }
+          if (!autoSliding) {
+            john.vy = 0;
+            const pos = getStairPositionAtY(activeStair, john.y, 1);
+            john.x = pos.x;
+          }
         }
       }
     }
@@ -559,15 +590,18 @@ export function stepSimulation(
           john.jumpElapsed = 0;
           john.coyoteTimeRemaining = 0;
 
-          // Stomp stagger: descending from a jump (prevVy < 0) and landing overlapping a living terrorist
+          // Stomp stagger + mini-bounce: descending from a jump (prevVy < 0) onto a non-staggered living terrorist
+          let stomped = false;
           if (prevVy < 0) {
             for (const t of state.terrorists) {
               if (!t.alive || t.floorIndex !== floorIndex) continue;
+              if (t.staggerRemaining > TIMER_EPS) continue;
               const overlapsX = Math.abs(john.x - t.x) < params.johnWidth;
               const sameGroundLevel =
                 Math.abs(landedSurfaceY - floorBaseY) <= EPS &&
                 Math.abs(t.y - floorBaseY) <= params.terroristJumpShotApexHeight + EPS;
               if (overlapsX && sameGroundLevel) {
+                stomped = true;
                 t.staggerRemaining = params.terroristStaggerDurationSec;
                 t.vx = 0;
                 t.windingUp = false;
@@ -575,6 +609,7 @@ export function stepSimulation(
                 t.crouching = false;
                 t.openingShotFired = false;
                 t.alertRemaining = 0;
+                t.flinchRemaining = 0;
                 resetJumpShot(t, floorBaseY);
                 state.events.push({
                   type: 'stagger',
@@ -587,8 +622,15 @@ export function stepSimulation(
             }
           }
 
-          // If jump was buffered just before landing, trigger it on this landing tick
-          if (john.jumpBufferRemaining > TIMER_EPS) {
+          if (stomped) {
+            john.vy = initialVelocity * params.stompBounceVelocityFraction;
+            john.grounded = false;
+            john.crouching = false;
+            john.standingOnId = null;
+            john.jumpElapsed = 0;
+            john.coyoteTimeRemaining = 0;
+          } else if (john.jumpBufferRemaining > TIMER_EPS) {
+            // If jump was buffered just before landing, trigger it on this landing tick
             john.vy = initialVelocity;
             john.grounded = false;
             john.crouching = false;
@@ -760,6 +802,7 @@ function respawnJohn(state: SimState, params: SimParams): void {
   john.vy = 0;
   john.floorIndex = spot.floorIndex;
   john.onStairId = null;
+  john.stairIdleTimer = 0;
   john.crouching = false;
   john.grounded = true;
   john.standingOnId = 'floor';

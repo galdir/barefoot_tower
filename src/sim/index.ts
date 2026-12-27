@@ -124,6 +124,7 @@ export {
   type StairShaft,
   type SurfaceMaterial,
   type TerroristAiMode,
+  type TerroristIndicatorKind,
   type TerroristState,
   type Vec2,
 } from './types.js';

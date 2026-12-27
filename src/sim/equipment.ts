@@ -501,6 +501,9 @@ export function applyBallisticOrExplosiveDamage(
 
   if (hpDamage > 0) {
     entity.hp = Math.max(0, entity.hp - hpDamage);
+    if (target !== 'john' && entity.hp > 0) {
+      target.flinchRemaining = params.terroristFlinchDurationSec;
+    }
   }
   entity.hitFlashRemaining = params.hitFlashSec;
   state.events.push({

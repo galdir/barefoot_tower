@@ -249,6 +249,50 @@ describe('Primeiro corredor jogável — simulação', () => {
     expect(state.john.vy).toBeGreaterThan(0);
   });
 
+  it('permite parar na escada fora de patamar por até 2,0 s e depois desliza até o patamar inferior', () => {
+    const state = createSimulation(77, {
+      ...DEFAULT_SIM_PARAMS,
+      spawnX: 0.44,
+      spawnFloor: 0,
+      terroristCount: 0,
+    });
+    // Climb for 45 ticks (0.75 s) to reach mid-flight between floor 0 and floor 1
+    for (let i = 0; i < 45; i += 1) {
+      stepSimulation(state, { moveX: 0, moveY: 1, jump: false }, DEFAULT_SIM_PARAMS);
+    }
+    expect(state.john.onStairId).toBe('stair-left');
+    const midY = state.john.y;
+    expect(midY).toBeCloseTo(DEFAULT_SIM_PARAMS.floorHeight * 0.5, 2);
+
+    // Stay idle for 1.8 s (108 ticks), turning and firing once: must remain at midY
+    for (let i = 0; i < 108; i += 1) {
+      stepSimulation(state, { moveX: i === 20 ? 1 : 0, moveY: 0, jump: false, fire: i === 20 }, DEFAULT_SIM_PARAMS);
+    }
+    expect(state.john.y).toBeCloseTo(midY, 4);
+    expect(state.john.onStairId).toBe('stair-left');
+    expect(state.john.facing).toBe(1);
+
+    // Pass 2.0 s total idle (15 more ticks): auto-slide starts downward
+    for (let i = 0; i < 15; i += 1) {
+      stepSimulation(state, { moveX: 0, moveY: 0, jump: false }, DEFAULT_SIM_PARAMS);
+    }
+    expect(state.john.y).toBeLessThan(midY);
+    expect(state.john.vy).toBeLessThan(0);
+
+    // Active vertical input resets timer and climbs again
+    stepSimulation(state, { moveX: 0, moveY: 1, jump: false }, DEFAULT_SIM_PARAMS);
+    expect(state.john.stairIdleTimer).toBe(0);
+
+    // Release again for 2.5 s + slide time: slides all the way down to floor 0 and detaches
+    for (let i = 0; i < 240; i += 1) {
+      stepSimulation(state, { moveX: 0, moveY: 0, jump: false }, DEFAULT_SIM_PARAMS);
+    }
+    expect(state.john.onStairId).toBeNull();
+    expect(state.john.y).toBeCloseTo(0, 5);
+    expect(state.john.floorIndex).toBe(0);
+    expect(state.john.grounded).toBe(true);
+  });
+
   it('aplica Coyote Time (~80 ms) ao sair da borda de uma mesa/caixa preservando altura do salto', () => {
     const state = createSimulation(56, {
       ...DEFAULT_SIM_PARAMS,

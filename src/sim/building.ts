@@ -47,15 +47,14 @@ function floorObstaclesFor(floorIndex: number, baseY: number, params: SimParams)
           id: `f${f}-crate-1`,
           kind: 'crate',
           material: 'wood',
-          x: 1.48,
+          x: 1.46,
           y: baseY,
           width: cw,
           height: ch,
           hp: params.crateMaxHp,
           maxHp: params.crateMaxHp,
         },
-        { id: `f${f}-metal-1`, kind: 'metal_crate', material: 'metal', x: 2.48, y: baseY, width: cw, height: ch },
-        { id: `f${f}-desk-2`, kind: 'desk', material: 'wood', x: 3.20, y: baseY, width: dw, height: dh },
+        { id: `f${f}-metal-1`, kind: 'metal_crate', material: 'metal', x: 3.22, y: baseY, width: cw, height: ch },
       ];
     case 2:
       return [
@@ -70,23 +69,12 @@ function floorObstaclesFor(floorIndex: number, baseY: number, params: SimParams)
           hp: params.crateMaxHp,
           maxHp: params.crateMaxHp,
         },
-        { id: `f${f}-metal-1`, kind: 'metal_crate', material: 'metal', x: 1.44, y: baseY, width: cw, height: ch },
-        { id: `f${f}-desk-1`, kind: 'desk', material: 'wood', x: 2.34, y: baseY, width: dw, height: dh },
-        {
-          id: `f${f}-crate-2`,
-          kind: 'crate',
-          material: 'wood',
-          x: 3.22,
-          y: baseY,
-          width: cw,
-          height: ch,
-          hp: params.crateMaxHp,
-          maxHp: params.crateMaxHp,
-        },
+        { id: `f${f}-desk-1`, kind: 'desk', material: 'wood', x: 2.36, y: baseY, width: dw, height: dh },
+        { id: `f${f}-metal-1`, kind: 'metal_crate', material: 'metal', x: 3.22, y: baseY, width: cw, height: ch },
       ];
     case 3:
       return [
-        { id: `f${f}-desk-1`, kind: 'desk', material: 'wood', x: 0.62, y: baseY, width: dw, height: dh },
+        { id: `f${f}-metal-1`, kind: 'metal_crate', material: 'metal', x: 0.68, y: baseY, width: cw, height: ch },
         {
           id: `f${f}-crate-1`,
           kind: 'crate',
@@ -98,13 +86,11 @@ function floorObstaclesFor(floorIndex: number, baseY: number, params: SimParams)
           hp: params.crateMaxHp,
           maxHp: params.crateMaxHp,
         },
-        { id: `f${f}-desk-2`, kind: 'desk', material: 'wood', x: 2.36, y: baseY, width: dw, height: dh },
-        { id: `f${f}-metal-1`, kind: 'metal_crate', material: 'metal', x: 3.22, y: baseY, width: cw, height: ch },
+        { id: `f${f}-desk-1`, kind: 'desk', material: 'wood', x: 2.36, y: baseY, width: dw, height: dh },
       ];
     default:
       return [
         { id: `f${f}-metal-1`, kind: 'metal_crate', material: 'metal', x: 0.68, y: baseY, width: cw, height: ch },
-        { id: `f${f}-desk-1`, kind: 'desk', material: 'wood', x: 1.38, y: baseY, width: dw, height: dh },
         {
           id: `f${f}-crate-1`,
           kind: 'crate',
@@ -116,7 +102,7 @@ function floorObstaclesFor(floorIndex: number, baseY: number, params: SimParams)
           hp: params.crateMaxHp,
           maxHp: params.crateMaxHp,
         },
-        { id: `f${f}-desk-2`, kind: 'desk', material: 'wood', x: 3.18, y: baseY, width: dw, height: dh },
+        { id: `f${f}-desk-1`, kind: 'desk', material: 'wood', x: 3.18, y: baseY, width: dw, height: dh },
       ];
   }
 }

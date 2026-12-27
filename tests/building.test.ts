@@ -147,15 +147,20 @@ describe('Prédio de cinco andares — arquitetura e acessos', () => {
       expect(floor.width - cursor).toBeGreaterThanOrEqual(minPatrolGap);
       expect(patrolSegments).toBeGreaterThan(0);
 
-      // At most one indestructible metal crate per floor; wood crates start with crateMaxHp (3)
+      // Exactly 3 well-spaced obstacles per standard floor: 1 desk, 1 wood crate, 1 metal crate
+      expect(floor.obstacles).toHaveLength(3);
+      const desks = floor.obstacles.filter((o) => o.kind === 'desk');
       const metalCrates = floor.obstacles.filter((o) => o.kind === 'metal_crate');
       const woodCrates = floor.obstacles.filter((o) => o.kind === 'crate');
-      expect(metalCrates.length).toBeLessThanOrEqual(1);
-      expect(woodCrates.length).toBeGreaterThanOrEqual(1);
+      expect(desks).toHaveLength(1);
+      expect(metalCrates).toHaveLength(1);
+      expect(woodCrates).toHaveLength(1);
       for (const crate of woodCrates) {
         expect(crate.hp).toBe(DEFAULT_SIM_PARAMS.crateMaxHp);
         expect(crate.maxHp).toBe(DEFAULT_SIM_PARAMS.crateMaxHp);
       }
+      expect(floor.glassPatches.length).toBeGreaterThanOrEqual(DEFAULT_SIM_PARAMS.glassMinPerFloor);
+      expect(floor.glassPatches.length).toBeLessThanOrEqual(DEFAULT_SIM_PARAMS.glassMaxPerFloor);
     }
   });
 

@@ -124,6 +124,16 @@ export const DEFAULT_SIM_PARAMS = {
   terroristRespawnDelaySec: 5.0,
   /** Stagger duration when John lands on a living terrorist from a jump (s) */
   terroristStaggerDurationSec: 0.7,
+  /** Brief tactile recoil/pause when a shot deals direct HP damage to a terrorist (s) */
+  terroristFlinchDurationSec: 0.08,
+  /** Visual duration of AI state indicators (? on noise, ! on chase/windup) (s) */
+  terroristIndicatorDurationSec: 0.65,
+  /** Fraction of normal jump initial velocity applied to John on a stomp bounce */
+  stompBounceVelocityFraction: 0.48,
+  /** Max seconds John may stay idle mid-stair outside a landing before auto-sliding down */
+  stairMaxMidStopSec: 2.0,
+  /** Relative speed of automatic stair slide down to the lower landing */
+  stairAutoSlideSpeedFactor: 0.65,
   /** Telegraph windup before a terrorist executes an in-place jump-shot against an elevated John (s) */
   terroristJumpShotTelegraphSec: 0.35,
   /** Total duration of the in-place vertical jump-shot hop (s) */

@@ -639,6 +639,7 @@ describe('Terroristas e combate contra IA — combate, fogo amigo e reposições
     });
     const t = sim.terrorists[0];
     placeTerrorist(t, 0, 0.5, 1, { hp: 1, pauseRemaining: 10 });
+    t.vest = 0;
     sim.john.hp = 1;
     sim.john.spawnProtectionRemaining = 0;
 
@@ -985,7 +986,9 @@ describe('Terroristas e combate contra IA — combate, fogo amigo e reposições
     sim.john.standingOnId = null;
 
     stepSimulation(sim, { moveX: 0, jump: false }, DEFAULT_SIM_PARAMS);
-    expect(sim.john.grounded).toBe(true);
+    // Mini-bounce: John launches upward with stompBounceVelocityFraction * initialVelocity
+    expect(sim.john.grounded).toBe(false);
+    expect(sim.john.vy).toBeGreaterThan(0);
     expect(t.staggerRemaining).toBeCloseTo(DEFAULT_SIM_PARAMS.terroristStaggerDurationSec - DEFAULT_SIM_PARAMS.fixedDt, 5);
     expect(t.vx).toBe(0);
     expect(t.windingUp).toBe(false);
@@ -994,7 +997,7 @@ describe('Terroristas e combate contra IA — combate, fogo amigo e reposições
 
     const startX = t.x;
     let shotsDuringStagger = 0;
-    // Stay standing on the same spot for 0.65 s (39 ticks): terrorist must remain stunned and NOT re-trigger stagger
+    // Next 39 ticks (total ~0.67 s): John falls back down onto the already-staggered terrorist without re-triggering stagger
     for (let i = 0; i < 39; i += 1) {
       stepSimulation(sim, { moveX: 0, jump: false }, DEFAULT_SIM_PARAMS);
       expect(t.staggerRemaining).toBeGreaterThan(0);
@@ -1011,6 +1014,108 @@ describe('Terroristas e combate contra IA — combate, fogo amigo e reposições
     expect(t.staggerRemaining).toBe(0);
     expect(t.windingUp).toBe(true);
     expect(t.windupRemaining).toBeGreaterThan(0.3);
+  });
+
+  it('exibe indicadores ? (ruído) e ! (visão/preparo) e expira após 0,65 s', () => {
+    const sim = createSimulation(501, {
+      spawnFloor: 0,
+      spawnX: 2.5,
+      terroristCount: 1,
+      obstacles: [],
+    });
+    const t = sim.terrorists[0];
+    placeTerrorist(t, 0, 1.0, -1, {
+      patrolMinX: 0.2,
+      patrolMaxX: 3.5,
+      pauseRemaining: 10,
+      mode: 'patrol',
+    });
+    t.vest = 0;
+    sim.john.spawnProtectionRemaining = 0;
+
+    // Noise behind terrorist outside chase => '?' indicator and turn toward noise
+    emitNoise(sim, 'pistol', 0, 1.5);
+    stepSimulation(sim, { moveX: 0, jump: false }, DEFAULT_SIM_PARAMS);
+    expect(t.facing).toBe(1);
+    expect(t.indicator).toBe('question');
+    expect(t.indicatorRemaining).toBeCloseTo(
+      DEFAULT_SIM_PARAMS.terroristIndicatorDurationSec - DEFAULT_SIM_PARAMS.fixedDt,
+      5,
+    );
+
+    // Advance just past indicator duration (0.65 s = 39 ticks) => clears
+    stepTicks(sim, 40);
+    expect(t.indicator).toBeNull();
+    expect(t.indicatorRemaining).toBe(0);
+
+    // Move John inside frontal cone => enters chase and shows '!' indicator
+    sim.john.x = 1.4;
+    sim.john.y = 0;
+    stepSimulation(sim, { moveX: 0, jump: false }, DEFAULT_SIM_PARAMS);
+    expect(t.mode).toBe('chase');
+    expect(t.indicator).toBe('exclamation');
+    expect(t.indicatorRemaining).toBeCloseTo(DEFAULT_SIM_PARAMS.terroristIndicatorDurationSec, 5);
+  });
+
+  it('aplica flinch de 0,08 s apenas em dano direto à vida (sem resetar windup/openingShotFired) e ignora absorção pelo colete', () => {
+    const sim = createSimulation(502, {
+      spawnFloor: 0,
+      spawnX: 1.4,
+      terroristCount: 1,
+      obstacles: [],
+    });
+    const t = sim.terrorists[0];
+    placeTerrorist(t, 0, 1.0, 1, {
+      patrolMinX: 0.2,
+      patrolMaxX: 3.5,
+      pauseRemaining: 0,
+      mode: 'chase',
+    });
+    t.vest = 2;
+    t.hp = 3;
+    t.openingShotFired = true;
+    t.windingUp = true;
+    t.windupRemaining = 0.25;
+    sim.john.spawnProtectionRemaining = 0;
+
+    // 1. High shot hits vest (absorbed > 0, hpDamage === 0) => NO flinch
+    const chestY = DEFAULT_SIM_PARAMS.johnHeight * DEFAULT_SIM_PARAMS.muzzleHeightFraction;
+    sim.bullets.push({
+      id: sim.nextBulletId++,
+      ownerId: 'john',
+      x: 1.05,
+      y: chestY,
+      vx: -DEFAULT_SIM_PARAMS.bulletSpeed,
+      vy: 0,
+      remainingRange: 1.5,
+      shotHeight: 'high',
+    });
+    stepSimulation(sim, { moveX: 0, jump: false }, DEFAULT_SIM_PARAMS);
+    expect(t.vest).toBe(1);
+    expect(t.hp).toBe(3);
+    expect(t.flinchRemaining).toBe(0);
+
+    // 2. Low shot bypasses vest (hpDamage > 0, survives) => flinch 0.08 s, keeps openingShotFired & windupRemaining
+    const legY = DEFAULT_SIM_PARAMS.johnHeight * DEFAULT_SIM_PARAMS.crouchedMuzzleHeightFraction;
+    const windupBefore = t.windupRemaining;
+    sim.bullets.push({
+      id: sim.nextBulletId++,
+      ownerId: 'john',
+      x: 1.05,
+      y: legY,
+      vx: -DEFAULT_SIM_PARAMS.bulletSpeed,
+      vy: 0,
+      remainingRange: 1.5,
+      shotHeight: 'low',
+    });
+    stepSimulation(sim, { moveX: 0, jump: false }, DEFAULT_SIM_PARAMS);
+    expect(t.hp).toBe(2);
+    expect(t.flinchRemaining).toBeGreaterThan(0);
+    expect(t.flinchRemaining).toBeLessThanOrEqual(DEFAULT_SIM_PARAMS.terroristFlinchDurationSec + 1e-6);
+    expect(t.vx).toBe(0);
+    expect(t.openingShotFired).toBe(true);
+    expect(t.windingUp).toBe(true);
+    expect(t.windupRemaining).toBeCloseTo(windupBefore, 5);
   });
 
   it('mantém o terrorista em pé quando o John está agachado em cima de mesa e acerta o tiro alto', () => {
