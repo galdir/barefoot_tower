@@ -58,13 +58,15 @@ export async function mountGame(root: HTMLElement): Promise<void> {
             <span class="hud-name" id="hud-name">John</span>
             <span class="hud-hearts" id="hud-hearts" aria-label="Vida">♥♥♥</span>
             <span class="hud-badge hud-floor" id="hud-floor" aria-label="Andar atual">Andar 1/5</span>
+            <span class="hud-badge hud-equip" id="hud-sneakers" aria-label="Durabilidade do tênis">Tênis 0</span>
+            <span class="hud-badge hud-equip" id="hud-vest" aria-label="Durabilidade do colete">Colete 0</span>
             <span class="hud-badge hud-ammo" id="hud-ammo" aria-label="Munição da pistola">Pistola ∞</span>
             <span class="hud-badge" id="hud-time">0.0s</span>
           </div>
           <div class="hud-actions">
             ${
               import.meta.env.DEV
-                ? '<select class="icon-btn" id="dev-floor-select" aria-label="Andar inicial (dev)" title="Escolher andar de nascimento (apenas dev)"><option value="0">A1</option><option value="1">A2</option><option value="2">A3</option><option value="3">A4</option><option value="4">A5</option></select><button type="button" class="icon-btn" id="dev-debug-btn" title="Alternar FPS e colisões (F3)">Debug</button>'
+                ? '<select class="icon-btn" id="dev-floor-select" aria-label="Andar inicial (dev)" title="Escolher andar de nascimento (apenas dev)"><option value="0">A1</option><option value="1">A2</option><option value="2">A3</option><option value="3">A4</option><option value="4">A5</option></select><select class="icon-btn" id="dev-equip-select" aria-label="Equipamento inicial (dev)" title="Escolher equipamento (apenas dev)"><option value="0-0">Descalço</option><option value="3-0">Tênis 3</option><option value="0-3">Colete 3</option><option value="3-3">Tênis+Colete</option></select><button type="button" class="icon-btn" id="dev-debug-btn" title="Alternar FPS e colisões (F3)">Debug</button>'
                 : ''
             }
             ${
@@ -113,6 +115,8 @@ export async function mountGame(root: HTMLElement): Promise<void> {
   const hudName = mustGet<HTMLElement>(root, '#hud-name');
   const hudHearts = mustGet<HTMLElement>(root, '#hud-hearts');
   const hudFloor = mustGet<HTMLElement>(root, '#hud-floor');
+  const hudSneakers = mustGet<HTMLElement>(root, '#hud-sneakers');
+  const hudVest = mustGet<HTMLElement>(root, '#hud-vest');
   const hudAmmo = mustGet<HTMLElement>(root, '#hud-ammo');
   const hudTime = mustGet<HTMLElement>(root, '#hud-time');
   const viewportFrame = mustGet<HTMLElement>(root, '#viewport-frame');
@@ -131,6 +135,9 @@ export async function mountGame(root: HTMLElement): Promise<void> {
     : null;
   const devFloorSelect = import.meta.env.DEV
     ? root.querySelector<HTMLSelectElement>('#dev-floor-select')
+    : null;
+  const devEquipSelect = import.meta.env.DEV
+    ? root.querySelector<HTMLSelectElement>('#dev-equip-select')
     : null;
 
   const input = createInputController();
@@ -354,13 +361,18 @@ export async function mountGame(root: HTMLElement): Promise<void> {
 
   if (import.meta.env.DEV) {
     devDebugBtn?.addEventListener('click', toggleDebug);
-    devFloorSelect?.addEventListener('change', () => {
-      const selectedFloor = Number.parseInt(devFloorSelect.value, 10);
-      if (Number.isFinite(selectedFloor)) {
-        sim = createSimulation(DEFAULT_SEED, { spawnFloor: selectedFloor });
-        resetClockBaseline(clock, null);
-      }
-    });
+    const restartFromDev = () => {
+      const selectedFloor = Number.parseInt(devFloorSelect?.value ?? '0', 10);
+      const [snk, vst] = (devEquipSelect?.value ?? '0-0').split('-').map((n) => Number.parseInt(n, 10) || 0);
+      sim = createSimulation(DEFAULT_SEED, {
+        spawnFloor: Number.isFinite(selectedFloor) ? selectedFloor : 0,
+        initialSneakers: snk,
+        initialVest: vst,
+      });
+      resetClockBaseline(clock, null);
+    };
+    devFloorSelect?.addEventListener('change', restartFromDev);
+    devEquipSelect?.addEventListener('change', restartFromDev);
     window.addEventListener('keydown', (e) => {
       if (e.code === 'F3') {
         e.preventDefault();
@@ -421,6 +433,10 @@ export async function mountGame(root: HTMLElement): Promise<void> {
     hudHearts.dataset.hp = String(sim.john.hp);
     hudFloor.textContent = `Andar ${sim.john.floorIndex + 1}/${sim.building.floorCount}`;
     hudFloor.dataset.floor = String(sim.john.floorIndex + 1);
+    hudSneakers.textContent = `Tênis ${sim.john.sneakers}`;
+    hudSneakers.classList.toggle('active-sneakers', sim.john.sneakers > 0);
+    hudVest.textContent = `Colete ${sim.john.vest}`;
+    hudVest.classList.toggle('active-vest', sim.john.vest > 0);
     hudAmmo.textContent = 'Pistola ∞';
     hudTime.textContent = `${sim.time.toFixed(1)}s`;
 

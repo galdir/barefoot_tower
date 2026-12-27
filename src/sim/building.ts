@@ -215,6 +215,7 @@ export function buildBuilding(
         width: params.ductWidth,
       },
       spawnPoints,
+      glassPatches: [],
     });
   }
 

@@ -1,5 +1,15 @@
 import { buildBuilding, getStairAccessXAtFloor, getStairPositionAtY } from './building.js';
 import {
+  applyBallisticOrExplosiveDamage,
+  dropJohnEquipment,
+  dropTerroristEquipment,
+  findOverlappingGlassPatch,
+  generateFloorGlassPatches,
+  isJohnSlowedByGlass,
+  stepGlassAndFootprints,
+  stepGroundItems,
+} from './equipment.js';
+import {
   raycastCorridor,
   segmentIntersectsAabb,
 } from './geometry.js';
@@ -41,6 +51,10 @@ export interface SimulationOptions extends Partial<SimParams> {
   obstacles?: readonly Obstacle[];
   /** Optional 0-based starting floor (0 = Andar 1, 4 = Andar 5) */
   spawnFloor?: number;
+  /** Dev/test option: initial sneaker durability (0..3) */
+  initialSneakers?: number;
+  /** Dev/test option: initial vest durability (0..3) */
+  initialVest?: number;
 }
 
 export function resolveSimParams(options?: Partial<SimParams>): SimParams {
@@ -129,6 +143,7 @@ export function createSimulation(seed: number, options?: SimulationOptions): Sim
     tick: 0,
     time: 0,
     nextBulletId: 1,
+    nextItemId: 1,
     john: {
       x: spawnX,
       y: spawnY,
@@ -155,6 +170,13 @@ export function createSimulation(seed: number, options?: SimulationOptions): Sim
       contextualAction: null,
       pistolCooldown: 0,
       hitFlashRemaining: 0,
+      sneakers: Math.max(0, Math.min(params.sneakerMaxDurability, Math.floor(options?.initialSneakers ?? 0))),
+      vest: Math.max(0, Math.min(params.vestMaxDurability, Math.floor(options?.initialVest ?? 0))),
+      activeGlassId: null,
+      activeGlassProtected: false,
+      activeGlassPendingBreak: false,
+      bloodTrailRemaining: 0,
+      bloodFootprintCooldown: 0,
       deathX: spawnX,
       deathY: spawnY,
     },
@@ -168,9 +190,14 @@ export function createSimulation(seed: number, options?: SimulationOptions): Sim
     elevatorDoors: createElevatorDoors(building.floorCount),
     corridor: corridorForFloor(spawnFloor),
     bullets: [],
+    groundItems: [],
+    footprints: [],
     pendingNoises: [],
     events: [],
   };
+  for (const floor of initialState.building.floors) {
+    floor.glassPatches = generateFloorGlassPatches(initialState, floor, initialState.building.stairs, params);
+  }
   initialState.terrorists = createTerrorists(initialState, params, params.terroristCount);
   initialState.john.contextualAction = getContextualAction(initialState, params);
   return initialState;
@@ -380,7 +407,13 @@ export function stepSimulation(
 
       // Crouch when holding predominantly downward while grounded outside a stair upper entry
       john.crouching = john.grounded && moveY < -STAIR_INPUT_DEADZONE && predominantlyVertical;
-      john.vx = john.crouching ? 0 : moveX * params.maxWalkSpeed;
+      const onBarefootGlassNow =
+        john.grounded &&
+        john.standingOnId === 'floor' &&
+        findOverlappingGlassPatch(john.x, floor, params) !== null &&
+        !(john.activeGlassId ? john.activeGlassProtected : john.sneakers > 0);
+      const speedFactor = onBarefootGlassNow ? params.glassBarefootSpeedFactor : 1;
+      john.vx = john.crouching ? 0 : moveX * params.maxWalkSpeed * speedFactor;
 
       if (Math.abs(moveX) > 0.01) {
         john.facing = moveX > 0 ? 1 : -1;
@@ -527,7 +560,14 @@ export function stepSimulation(
   // 6. Advance active projectiles first (allows simultaneous deaths & posthumous kills)
   stepBullets(state, dt, params);
 
-  // 6b. Advance terrorists (patrol, perception, hearing, combat, and respawns)
+  // 6b. Advance glass contact, footprints, and ground items
+  stepGlassAndFootprints(state, dt, params);
+  if (isJohnSlowedByGlass(state, params) && !john.crouching) {
+    john.vx = moveX * params.maxWalkSpeed * params.glassBarefootSpeedFactor;
+  }
+  stepGroundItems(state, dt, params);
+
+  // 6c. Advance terrorists (patrol, perception, hearing, combat, and respawns)
   stepTerrorists(state, dt, params);
 
   // 7. Smooth camera with directional lookahead (X) and 3-floor vertical centering (Y)
@@ -593,6 +633,13 @@ function respawnJohn(state: SimState, params: SimParams): void {
   john.ductTrip = null;
   john.pistolCooldown = 0;
   john.hitFlashRemaining = 0;
+  john.sneakers = 0;
+  john.vest = 0;
+  john.activeGlassId = null;
+  john.activeGlassProtected = false;
+  john.activeGlassPendingBreak = false;
+  john.bloodTrailRemaining = 0;
+  john.bloodFootprintCooldown = 0;
   state.corridor = corridorForFloor(floor);
   john.contextualAction = getContextualAction(state, params);
   state.events.push({ type: 'respawn', targetId: 'john', x: john.x, y: john.y });
@@ -713,48 +760,34 @@ function stepBullets(state: SimState, dt: number, params: SimParams): void {
       if (bestHit) {
         alive = false;
         if (bestHit.kind === 'john') {
-          if (isJohnProtected(john)) {
-            state.events.push({
-              type: 'hit',
-              targetId: 'john',
-              ownerId: b.ownerId,
-              x: bestHit.x,
-              y: bestHit.y,
-              damage: 0,
-              blockedByProtection: true,
-            });
-          } else {
-            john.hp = Math.max(0, john.hp - 1);
-            john.hitFlashRemaining = params.hitFlashSec;
-            state.events.push({
-              type: 'hit',
-              targetId: 'john',
-              ownerId: b.ownerId,
-              x: bestHit.x,
-              y: bestHit.y,
-              damage: 1,
-              blockedByProtection: false,
-            });
-            if (john.hp === 0 && !deadJohnPending.hit) {
-              deadJohnPending.hit = true;
-              deadJohnPending.x = john.x;
-              deadJohnPending.y = john.y;
-            }
+          const res = applyBallisticOrExplosiveDamage(
+            state,
+            'john',
+            1,
+            bestHit.x,
+            bestHit.y,
+            b.ownerId,
+            params,
+            isJohnProtected(john),
+          );
+          if (res.died && !deadJohnPending.hit) {
+            deadJohnPending.hit = true;
+            deadJohnPending.x = john.x;
+            deadJohnPending.y = john.y;
           }
         } else {
           const terr = terrorists[bestHit.terroristIdx];
-          terr.hp = Math.max(0, terr.hp - 1);
-          terr.hitFlashRemaining = params.hitFlashSec;
-          state.events.push({
-            type: 'hit',
-            targetId: terr.id,
-            ownerId: b.ownerId,
-            x: bestHit.x,
-            y: bestHit.y,
-            damage: 1,
-            blockedByProtection: false,
-          });
-          if (terr.hp === 0) {
+          const res = applyBallisticOrExplosiveDamage(
+            state,
+            terr,
+            1,
+            bestHit.x,
+            bestHit.y,
+            b.ownerId,
+            params,
+            false,
+          );
+          if (res.died) {
             deadTerroristsPending.add(terr.id);
           }
         }
@@ -799,6 +832,7 @@ function stepBullets(state: SimState, dt: number, params: SimParams): void {
     john.respawnRemaining = params.respawnDelaySec;
     john.deathX = deadJohnPending.x;
     john.deathY = deadJohnPending.y;
+    dropJohnEquipment(state, params);
     state.events.push({ type: 'death', targetId: 'john', x: john.x, y: john.y });
   }
   if (deadTerroristsPending.size > 0) {
@@ -810,6 +844,7 @@ function stepBullets(state: SimState, dt: number, params: SimParams): void {
       terr.respawnRemaining = params.terroristRespawnDelaySec;
       terr.deathX = terr.x;
       terr.deathY = terr.y;
+      dropTerroristEquipment(state, terr, params);
       state.events.push({ type: 'death', targetId: terr.id, x: terr.x, y: terr.y });
     }
   }

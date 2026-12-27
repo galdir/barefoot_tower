@@ -15,7 +15,26 @@ export {
   getStairAccessXAtFloor,
   getStairPositionAtY,
 } from './building.js';
-export { buildDefaultCorridorObstacles } from './corridor.js';
+export {
+  buildDefaultCorridorObstacles,
+} from './corridor.js';
+export {
+  applyBallisticOrExplosiveDamage,
+  applySimulatedExplosion,
+  dropEquipmentItem,
+  dropJohnEquipment,
+  dropTerroristEquipment,
+  findOverlappingGlassPatch,
+  generateFloorGlassPatches,
+  getFallbackGlassPatches,
+  getMaxJumpHorizontalSpan,
+  isJohnSlowedByGlass,
+  isXOnGlass,
+  snapItemToAccessibleX,
+  stepGlassAndFootprints,
+  stepGroundItems,
+  validateGlassPatch,
+} from './equipment.js';
 export {
   getObstacleMaterial,
   raycastCorridor,
@@ -58,6 +77,7 @@ export {
 } from './transport.js';
 export {
   NEUTRAL_INPUT,
+  type BloodFootprint,
   type BuildingState,
   type BulletState,
   type CameraState,
@@ -71,6 +91,9 @@ export {
   type ElevatorTripState,
   type Facing,
   type FloorState,
+  type GlassPatch,
+  type GroundItem,
+  type GroundItemKind,
   type JohnState,
   type NoiseEvent,
   type NoiseSource,

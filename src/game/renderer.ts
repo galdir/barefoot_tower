@@ -61,6 +61,9 @@ export async function createGameRenderer(
 
   const backdropGfx = new Graphics();
   const accessesGfx = new Graphics();
+  const glassGfx = new Graphics();
+  const footprintsGfx = new Graphics();
+  const itemsGfx = new Graphics();
   const obstaclesGfx = new Graphics();
   const terroristsGfx = new Graphics();
   const johnGfx = new Graphics();
@@ -109,8 +112,11 @@ export async function createGameRenderer(
   worldLayer.addChild(
     backdropGfx,
     accessesGfx,
+    glassGfx,
+    footprintsGfx,
     ...floorLabels,
     obstaclesGfx,
+    itemsGfx,
     terroristsGfx,
     johnGfx,
     bulletsGfx,
@@ -172,6 +178,24 @@ export async function createGameRenderer(
           radius: 0.032,
           expiresAt: simTime + 0.24,
           duration: 0.24,
+        });
+      } else if (ev.type === 'vest_absorb') {
+        sparks.push({
+          x: ev.x,
+          y: ev.y,
+          color: 0xb7d3ff,
+          radius: 0.04,
+          expiresAt: simTime + 0.22,
+          duration: 0.22,
+        });
+      } else if (ev.type === 'sneakers_broken') {
+        sparks.push({
+          x: ev.x,
+          y: ev.y + 0.02,
+          color: 0xffd166,
+          radius: 0.035,
+          expiresAt: simTime + 0.28,
+          duration: 0.28,
         });
       } else if (ev.type === 'shot') {
         sparks.push({
@@ -236,7 +260,10 @@ export async function createGameRenderer(
       toScreenY,
     );
     const visibleObstacles = state.building.floors.flatMap((f) => f.obstacles);
+    drawGlassPatches(glassGfx, state, activeParams, viewW, viewH, ppu, toScreenX, toScreenY);
+    drawFootprints(footprintsGfx, state, ppu, toScreenX, toScreenY);
     drawObstacles(obstaclesGfx, visibleObstacles, ppu, toScreenX, toScreenY);
+    drawGroundItems(itemsGfx, state, ppu, toScreenX, toScreenY);
     drawTerrorists(terroristsGfx, state, activeParams, ppu, toScreenX, toScreenY);
     drawJohn(johnGfx, respawnText, actionBadgeText, state, activeParams, ppu, toScreenX, toScreenY);
     drawBullets(bulletsGfx, state, ppu, toScreenX, toScreenY);
@@ -725,21 +752,22 @@ function drawJohn(
   const tankShade = hurt ? 0xd43b49 : 0xcbd2de;
   const pants = 0x263248;
 
-  // Bare feet & legs
+  // Bare feet or equipped sneakers
   const legW = w * 0.28;
   const legTop = feetY - h * 0.42;
   const footH = Math.max(3, h * 0.08);
   const footW = w * 0.34;
+  const footColor = john.sneakers > 0 ? 0x56cfe1 : skin;
 
   // Back leg
   const backLegX = cx - stride - legW / 2;
   gfx.rect(backLegX, legTop, legW, h * 0.35).fill(0x1d2638);
-  gfx.rect(backLegX + (dir > 0 ? 0 : legW - footW), feetY - footH, footW, footH).fill(skin);
+  gfx.rect(backLegX + (dir > 0 ? 0 : legW - footW), feetY - footH, footW, footH).fill(footColor);
 
   // Front leg
   const frontLegX = cx + stride - legW / 2;
   gfx.rect(frontLegX, legTop, legW, h * 0.35).fill(pants);
-  gfx.rect(frontLegX + (dir > 0 ? 0 : legW - footW), feetY - footH, footW, footH).fill(skin);
+  gfx.rect(frontLegX + (dir > 0 ? 0 : legW - footW), feetY - footH, footW, footH).fill(footColor);
 
   // Torso (white tank top)
   const torsoW = w * 0.72;
@@ -751,6 +779,13 @@ function drawJohn(
   gfx.rect(torsoX + (dir > 0 ? 0 : torsoW * 0.7), torsoY, torsoW * 0.3, torsoH).fill(tankShade);
   // Tank top strap cutout around shoulders
   gfx.rect(cx - torsoW * 0.16, torsoY, torsoW * 0.32, torsoH * 0.18).fill(skin);
+  // Equipped ballistic vest overlay
+  if (john.vest > 0) {
+    const vestH = torsoH * 0.82;
+    const vestY = torsoY + torsoH * 0.12;
+    gfx.rect(torsoX - 1, vestY, torsoW + 2, vestH).fill({ color: 0x3b4f6e, alpha: 0.92 });
+    gfx.rect(torsoX - 1, vestY, torsoW + 2, vestH).stroke({ color: 0x8fb8ff, width: 1.5 });
+  }
 
   // Horizontal arm & pistol (chest height standing, leg height crouched)
   const muzzle = getMuzzlePosition(john, params);
@@ -880,6 +915,12 @@ function drawTerrorists(
     const torsoY = feetY - h * 0.76;
     gfx.rect(torsoX, torsoY, torsoW, torsoH).fill(jacket);
     gfx.rect(torsoX + (dir > 0 ? 0 : torsoW * 0.68), torsoY, torsoW * 0.32, torsoH).fill(jacketShade);
+    if (t.vest > 0) {
+      gfx.rect(torsoX - 1, torsoY + torsoH * 0.1, torsoW + 2, torsoH * 0.8).stroke({
+        color: 0x8fb8ff,
+        width: 1.5,
+      });
+    }
 
     // Weapon arm & pistol
     const muzzle = getTerroristMuzzle(t, params);
@@ -915,6 +956,100 @@ function drawTerrorists(
         color: 0xffd166,
         alpha: 0.75,
       });
+    }
+  }
+}
+
+function drawGlassPatches(
+  gfx: Graphics,
+  state: SimState,
+  _params: SimParams,
+  viewW: number,
+  viewH: number,
+  ppu: number,
+  toScreenX: (x: number) => number,
+  toScreenY: (y: number) => number,
+) {
+  gfx.clear();
+  const shardH = Math.max(6, 0.016 * ppu);
+  for (const floor of state.building.floors) {
+    const slabTopY = toScreenY(floor.baseY);
+    if (slabTopY < -20 || slabTopY > viewH + 20) continue;
+    for (const patch of floor.glassPatches) {
+      const x0 = toScreenX(patch.x);
+      const w = patch.width * ppu;
+      if (x0 + w < 0 || x0 > viewW) continue;
+      gfx.rect(x0, slabTopY - 4, w, 5).fill({ color: 0x9be7ff, alpha: 0.72 });
+      const shardCount = Math.max(4, Math.floor(w / 10));
+      const step = w / shardCount;
+      for (let i = 0; i < shardCount; i += 1) {
+        const sx = x0 + i * step + step * 0.15;
+        const tipH = i % 2 === 0 ? shardH : shardH * 0.65;
+        gfx
+          .poly([sx, slabTopY - 2, sx + step * 0.45, slabTopY - tipH, sx + step * 0.85, slabTopY - 2])
+          .fill({ color: i % 3 === 0 ? 0xe0f7ff : 0x7dd3fc, alpha: 0.9 });
+      }
+    }
+  }
+}
+
+function drawFootprints(
+  gfx: Graphics,
+  state: SimState,
+  ppu: number,
+  toScreenX: (x: number) => number,
+  toScreenY: (y: number) => number,
+) {
+  gfx.clear();
+  const now = state.time;
+  for (const fp of state.footprints) {
+    const remaining = fp.expiresAt - now;
+    if (remaining <= 0) continue;
+    const alpha = Math.min(0.85, remaining / 1.5);
+    const sx = toScreenX(fp.x);
+    const sy = toScreenY(fp.y) - 1;
+    gfx.ellipse(sx, sy, Math.max(3, 0.01 * ppu), 2).fill({ color: 0xc92a2a, alpha });
+  }
+}
+
+function drawGroundItems(
+  gfx: Graphics,
+  state: SimState,
+  ppu: number,
+  toScreenX: (x: number) => number,
+  toScreenY: (y: number) => number,
+) {
+  gfx.clear();
+  const bob = Math.sin(state.time * 5) * 2.5;
+  for (const item of state.groundItems) {
+    const cx = toScreenX(item.x);
+    const fy = toScreenY(item.y) - 6 + bob;
+    const size = Math.max(10, 0.028 * ppu);
+    if (item.lifetimeRemaining < 5 && Math.floor(state.time * 8) % 2 === 0) {
+      continue; // Blink before 30 s expiration
+    }
+    if (item.kind === 'sneakers') {
+      gfx.roundRect(cx - size * 0.65, fy - size * 0.5, size * 1.3, size * 0.7, 3).fill(0x56cfe1);
+      gfx.roundRect(cx - size * 0.65, fy - size * 0.5, size * 1.3, size * 0.7, 3).stroke({
+        color: 0xe0faff,
+        width: 1.5,
+      });
+    } else {
+      gfx.roundRect(cx - size * 0.55, fy - size * 0.85, size * 1.1, size * 1.05, 3).fill(0x4a6fa5);
+      gfx.roundRect(cx - size * 0.55, fy - size * 0.85, size * 1.1, size * 1.05, 3).stroke({
+        color: 0xb7d3ff,
+        width: 1.5,
+      });
+    }
+    // Durability pips above the dropped item
+    const pipR = 2;
+    const pipGap = 6;
+    const startX = cx - ((item.maxDurability - 1) * pipGap) / 2;
+    const pipY = fy - size * 1.05;
+    for (let i = 0; i < item.maxDurability; i += 1) {
+      gfx.circle(startX + i * pipGap, pipY, pipR).fill(
+        i < item.durability ? (item.kind === 'sneakers' ? 0x9ef0ff : 0xcce0ff) : 0x263248,
+      );
     }
   }
 }

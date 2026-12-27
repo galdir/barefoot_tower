@@ -110,6 +110,21 @@ body,
   font-weight: 700;
 }
 
+.hud-equip {
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.hud-equip.active-sneakers {
+  color: #7ee8f7;
+  background: #173042;
+}
+
+.hud-equip.active-vest {
+  color: #b7d3ff;
+  background: #1d2f4d;
+}
+
 .hud-badge {
   padding: 2px 7px;
   border-radius: 6px;

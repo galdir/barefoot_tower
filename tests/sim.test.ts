@@ -18,6 +18,7 @@ describe('Primeiro corredor jogável — simulação', () => {
       corridorWidth: 6,
       obstacles: [],
     });
+    state.building.floors[0].glassPatches = [];
     const startX = state.john.x;
     const ticksForTwoSeconds = Math.round(DEFAULT_SIM_PARAMS.fixedHz * 2);
 

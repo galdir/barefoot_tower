@@ -46,6 +46,38 @@ export interface NoiseEvent {
 
 export type ShotHeight = 'high' | 'low';
 
+export interface GlassPatch {
+  readonly id: string;
+  readonly floorIndex: number;
+  /** Left edge X in screen-width units */
+  readonly x: number;
+  /** Width in screen-width units (10%..20% of screenWidth) */
+  readonly width: number;
+}
+
+export type GroundItemKind = 'sneakers' | 'vest';
+
+export interface GroundItem {
+  readonly id: number;
+  readonly kind: GroundItemKind;
+  readonly floorIndex: number;
+  /** Horizontal center X in screen-width units */
+  readonly x: number;
+  /** Feet/ground world Y in screen-width units */
+  readonly y: number;
+  durability: number;
+  readonly maxDurability: number;
+  lifetimeRemaining: number;
+}
+
+export interface BloodFootprint {
+  readonly floorIndex: number;
+  readonly x: number;
+  readonly y: number;
+  readonly facing: Facing;
+  readonly expiresAt: number;
+}
+
 export interface TerroristState {
   readonly id: string;
   /** Horizontal center X in screen-width units */
@@ -84,6 +116,8 @@ export interface TerroristState {
   fireCooldown: number;
   /** Remaining visual hit flash timer (s) */
   hitFlashRemaining: number;
+  /** Current vest durability (0..3); absorbs ballistic/explosive damage */
+  vest: number;
   /** Last death position for FX */
   deathX: number;
   deathY: number;
@@ -145,6 +179,40 @@ export type SimEvent =
       y: number;
       damage: number;
       blockedByProtection: boolean;
+    }
+  | {
+      type: 'vest_absorb';
+      targetId: string;
+      x: number;
+      y: number;
+      absorbed: number;
+      remainingVest: number;
+      hpDamage: number;
+    }
+  | {
+      type: 'glass_step';
+      targetId: 'john';
+      glassId: string;
+      x: number;
+      y: number;
+      protectedBySneakers: boolean;
+      damaged: boolean;
+    }
+  | { type: 'sneakers_broken'; targetId: 'john'; x: number; y: number }
+  | {
+      type: 'item_drop';
+      itemId: number;
+      kind: GroundItemKind;
+      x: number;
+      y: number;
+      durability: number;
+    }
+  | {
+      type: 'item_pickup';
+      targetId: 'john';
+      itemId: number;
+      kind: GroundItemKind;
+      durability: number;
     }
   | { type: 'death'; targetId: string; x: number; y: number }
   | { type: 'respawn'; targetId: string; x: number; y: number }
@@ -211,6 +279,7 @@ export interface FloorState {
   readonly elevator: ElevatorAccess;
   readonly duct: DuctAccess;
   readonly spawnPoints: readonly number[];
+  glassPatches: GlassPatch[];
 }
 
 export interface BuildingState {
@@ -268,6 +337,20 @@ export interface JohnState {
   pistolCooldown: number;
   /** Remaining visual hit flash timer (s) */
   hitFlashRemaining: number;
+  /** Equipped sneaker durability (0..3 glass crossings) */
+  sneakers: number;
+  /** Equipped vest durability (0..3 ballistic/explosive damage points) */
+  vest: number;
+  /** Glass patch ID John is currently in continuous contact with, or null */
+  activeGlassId: string | null;
+  /** Whether the current continuous glass crossing is protected by sneakers */
+  activeGlassProtected: boolean;
+  /** True when the last sneaker point was consumed entering the current glass patch (breaks on exit) */
+  activeGlassPendingBreak: boolean;
+  /** Remaining duration to leave blood footprints after barefoot glass injury (s) */
+  bloodTrailRemaining: number;
+  /** Cooldown before spawning the next blood footprint (s) */
+  bloodFootprintCooldown: number;
   /** Last death position for local respawn countdown display */
   deathX: number;
   deathY: number;
@@ -311,6 +394,7 @@ export interface SimState {
   tick: number;
   time: number;
   nextBulletId: number;
+  nextItemId: number;
   john: JohnState;
   terrorists: TerroristState[];
   camera: CameraState;
@@ -318,6 +402,8 @@ export interface SimState {
   elevatorDoors: ElevatorDoorVisual[];
   corridor: CorridorState;
   bullets: BulletState[];
+  groundItems: GroundItem[];
+  footprints: BloodFootprint[];
   pendingNoises: NoiseEvent[];
   events: SimEvent[];
 }

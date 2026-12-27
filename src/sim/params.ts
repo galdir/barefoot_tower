@@ -127,6 +127,42 @@ export const DEFAULT_SIM_PARAMS = {
   /** Strict upward input thresholds to separate vertical interaction from diagonal walking */
   strictUpMinY: 0.5,
   strictUpMaxAbsX: 0.35,
+
+  /** Glass, sneakers, and vest parameters (M1 section 7) */
+  glassMinPerFloor: 2,
+  glassMaxPerFloor: 4,
+  glassMinWidth: 0.1,
+  glassMaxWidth: 0.2,
+  /** Speed multiplier when barefoot on glass (loses 30% speed) */
+  glassBarefootSpeedFactor: 0.7,
+  /** Damage dealt on first contact with a glass patch while barefoot */
+  glassDamage: 1,
+  /** Duration John leaves blood footprints after being injured by glass (s) */
+  glassBloodTrailDurationSec: 5.0,
+  /** Individual footprint visibility duration (s) */
+  glassFootprintLifetimeSec: 3.0,
+  /** Interval between spawned blood footprints while moving (s) */
+  glassFootprintIntervalSec: 0.22,
+  /** Minimum clearance from accesses/spawns/obstacles for glass patches (screen widths) */
+  glassExclusionMargin: 0.02,
+  /** Max random placement attempts per floor before using fallback layout */
+  glassMaxPlacementAttempts: 80,
+
+  /** Compatible sneakers drop chance on terrorist death (20%) */
+  sneakerDropChance: 0.2,
+  /** New sneakers protect this many glass crossings */
+  sneakerMaxDurability: 3,
+
+  /** Vest spawn chance on terrorist creation/respawn (25%) */
+  vestSpawnChance: 0.25,
+  /** New vest absorbs this many ballistic/explosive damage points */
+  vestMaxDurability: 3,
+
+  /** Duration dropped sneakers and vests remain on the ground (s) */
+  equipmentLifetimeSec: 30.0,
+
+  /** Explosion default geometry (M1 section 4, also used by simulated explosion helper) */
+  explosionRadius: 0.2,
 } as const;
 
 export type SimParams = {

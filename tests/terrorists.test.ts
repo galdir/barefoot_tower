@@ -609,6 +609,7 @@ describe('Terroristas e combate contra IA — combate, fogo amigo e reposições
     t.x = 1.0;
     t.facing = -1;
     t.hp = 1;
+    t.vest = 0;
     t.pauseRemaining = 10;
     sim.john.hp = 1;
     sim.john.spawnProtectionRemaining = 0;

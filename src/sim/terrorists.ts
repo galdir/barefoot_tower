@@ -1,4 +1,5 @@
 import { raycastCorridor, segmentIntersectsAabb } from './geometry.js';
+import { isXOnGlass } from './equipment.js';
 import { DEFAULT_SIM_PARAMS, type SimParams } from './params.js';
 import { nextRandom } from './rng.js';
 import type {
@@ -168,6 +169,7 @@ export function createTerrorists(
       randFloat(state, 0, 1) < 0.25
         ? randFloat(state, params.terroristPauseMinSec, params.terroristPauseMaxSec)
         : 0;
+    const hasVest = randFloat(state, 0, 1) < params.vestSpawnChance;
 
     list.push({
       id: `t-${i + 1}`,
@@ -192,6 +194,7 @@ export function createTerrorists(
       windingUp: false,
       fireCooldown: 0,
       hitFlashRemaining: 0,
+      vest: hasVest ? params.vestMaxDurability : 0,
       deathX: clampedX,
       deathY: floor.baseY,
     });
@@ -448,13 +451,18 @@ export function pickJohnRespawnPoint(
   const floor = building.floors[drawnFloorIndex];
   const overlapWidth = params.johnWidth;
 
-  const nonOverlapping = floor.spawnPoints.filter(
+  const glassFree = floor.spawnPoints.filter(
+    (spX) => !isXOnGlass(spX, floor, params.johnWidth / 2),
+  );
+  const accessible = glassFree.length > 0 ? glassFree : floor.spawnPoints;
+
+  const nonOverlapping = accessible.filter(
     (spX) =>
       !livingTerrorists.some(
         (t) => t.floorIndex === drawnFloorIndex && Math.abs(t.x - spX) < overlapWidth,
       ),
   );
-  const candidates = nonOverlapping.length > 0 ? nonOverlapping : floor.spawnPoints;
+  const candidates = nonOverlapping.length > 0 ? nonOverlapping : accessible;
 
   let bestX = candidates[0] ?? params.spawnX;
   let bestMinDist = -1;
@@ -553,6 +561,7 @@ export function stepTerrorists(
         t.windingUp = false;
         t.fireCooldown = 0;
         t.hitFlashRemaining = 0;
+        t.vest = randFloat(state, 0, 1) < params.vestSpawnChance ? params.vestMaxDurability : 0;
         state.events.push({ type: 'respawn', targetId: t.id, x: t.x, y: t.y });
       }
       continue;
