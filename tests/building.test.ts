@@ -392,6 +392,39 @@ describe('Prédio de cinco andares — escadas e limites', () => {
     }
   });
 
+  it('impede subir de andar ao pular de cima de obstáculo encostando no teto', () => {
+    const H = DEFAULT_SIM_PARAMS.floorHeight;
+    const state = createSimulation(25, {
+      ...DEFAULT_SIM_PARAMS,
+      spawnX: 1.0,
+      spawnFloor: 0,
+      terroristCount: 0,
+    });
+    const obstacle = state.building.floors[0].obstacles[0];
+    expect(obstacle).toBeDefined();
+
+    // Place John standing on top of the obstacle
+    const topY = obstacle.y + obstacle.height;
+    state.john.x = obstacle.x + obstacle.width / 2;
+    state.john.y = topY;
+    state.john.grounded = true;
+    state.john.standingOnId = obstacle.id;
+
+    let maxY = topY;
+    for (let t = 0; t < 60; t += 1) {
+      stepSimulation(state, { moveX: 0, moveY: 0, jump: t === 0 }, DEFAULT_SIM_PARAMS);
+      expect(state.john.floorIndex).toBe(0);
+      maxY = Math.max(maxY, state.john.y);
+    }
+
+    // Confirm the jump actually reached past the floor midpoint / hit the ceiling clamp
+    expect(maxY).toBeGreaterThan(H * 0.5);
+    expect(maxY).toBeLessThanOrEqual(H - DEFAULT_SIM_PARAMS.johnHeight + 1e-6);
+    expect(state.john.floorIndex).toBe(0);
+    expect(state.john.y).toBeCloseTo(topY, 5);
+    expect(state.john.grounded).toBe(true);
+  });
+
   it('centraliza o andar atual na câmera de três andares quando possível e respeita limites', () => {
     const H = DEFAULT_SIM_PARAMS.floorHeight;
     expect(clampCameraY(0.5 * H, 5, H, 3)).toBeCloseTo(1.5 * H, 5);

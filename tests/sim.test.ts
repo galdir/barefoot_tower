@@ -274,7 +274,9 @@ describe('Primeiro corredor jogável — simulação', () => {
       stepSimulation(state, { moveX: 0, jump: false }, DEFAULT_SIM_PARAMS);
       maxY = Math.max(maxY, state.john.y);
     }
-    const expectedApex = 0.095 + DEFAULT_SIM_PARAMS.jumpHeightInJohnHeights * DEFAULT_SIM_PARAMS.johnHeight;
+    const rawApex = 0.095 + DEFAULT_SIM_PARAMS.jumpHeightInJohnHeights * DEFAULT_SIM_PARAMS.johnHeight;
+    const expectedApex = Math.min(rawApex, DEFAULT_SIM_PARAMS.floorHeight - DEFAULT_SIM_PARAMS.johnHeight);
     expect(maxY).toBeGreaterThan(expectedApex - 0.02);
+    expect(state.john.floorIndex).toBe(0);
   });
 });

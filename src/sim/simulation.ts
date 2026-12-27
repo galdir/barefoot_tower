@@ -372,7 +372,7 @@ export function stepSimulation(
 
     if (!transportHandled && !john.onStairId) {
       // Normal horizontal walking, crouching, and vertical jumping on the current floor
-      const floorIndex = getActiveFloorIndexForJohn(john.y, building);
+      const floorIndex = john.floorIndex;
       const floor = building.floors[floorIndex];
       const floorBaseY = floor.baseY;
       const floorCeilingY = floorBaseY + floor.height;
@@ -505,7 +505,9 @@ export function stepSimulation(
 
     // Update John's current floor index & keep state.corridor synced
     if (!john.elevatorTrip && !john.ductTrip) {
-      john.floorIndex = getActiveFloorIndexForJohn(john.y, building);
+      if (john.onStairId) {
+        john.floorIndex = getActiveFloorIndexForJohn(john.y, building);
+      }
       state.corridor = corridorForFloor(building.floors[john.floorIndex]);
     }
 
