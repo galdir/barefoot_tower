@@ -803,6 +803,9 @@ function stepBullets(state: SimState, dt: number, params: SimParams): void {
           }
         } else {
           const terr = terrorists[bestHit.terroristIdx];
+          const terrHeight = terr.crouching ? crouchH : params.johnHeight;
+          const isHeadshot = bestHit.y - terr.y > terrHeight * params.vestTopFraction;
+          const bypassVest = b.shotHeight === 'low' || isHeadshot;
           const res = applyBallisticOrExplosiveDamage(
             state,
             terr,
@@ -812,6 +815,7 @@ function stepBullets(state: SimState, dt: number, params: SimParams): void {
             b.ownerId,
             params,
             false,
+            bypassVest,
           );
           if (res.died) {
             deadTerroristsPending.add(terr.id);

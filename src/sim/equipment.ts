@@ -407,6 +407,7 @@ export function dropJohnEquipment(
 /**
  * Applies ballistic or explosive damage to John or a terrorist:
  * absorbs up to remaining vest durability and passes any excess to HP.
+ * When `bypassVest` is true, damage goes directly to HP without reducing vest or emitting `vest_absorb`.
  * Glass damage MUST NOT use this function (glass ignores the vest).
  */
 export function applyBallisticOrExplosiveDamage(
@@ -418,6 +419,7 @@ export function applyBallisticOrExplosiveDamage(
   ownerId: string,
   params: SimParams = DEFAULT_SIM_PARAMS,
   isProtected: boolean = false,
+  bypassVest: boolean = false,
 ): { absorbed: number; hpDamage: number; died: boolean } {
   const amount = Math.max(0, Math.round(rawDamage));
   if (amount === 0) return { absorbed: 0, hpDamage: 0, died: false };
@@ -437,7 +439,7 @@ export function applyBallisticOrExplosiveDamage(
   }
 
   const entity = target === 'john' ? state.john : target;
-  const absorbed = Math.min(entity.vest, amount);
+  const absorbed = bypassVest ? 0 : Math.min(entity.vest, amount);
   const hpDamage = amount - absorbed;
 
   if (absorbed > 0) {

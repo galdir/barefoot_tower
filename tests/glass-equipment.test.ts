@@ -363,3 +363,261 @@ describe('glass barefoot contact, slow, and blood footprints (ticket 07)', () =>
     }
   });
 });
+
+describe('Terrorist vest bypass on low shots and headshots', () => {
+  it('kills a vest-3 terrorist in 3 low (crouched) shots and drops an intact collectible vest-3', () => {
+    const state = createSimulation(1601);
+    state.building.floors[0].obstacles = [];
+    state.building.floors[0].glassPatches = [];
+    const terr = state.terrorists[0];
+    placeJohn(state, 0, 1.0);
+    state.john.facing = 1;
+    state.john.vest = 0;
+
+    Object.assign(terr, {
+      floorIndex: 0,
+      x: 1.35,
+      y: 0,
+      vx: 0,
+      facing: -1,
+      crouching: false,
+      mode: 'patrol',
+      pauseRemaining: 10,
+      patrolMinX: 1.2,
+      patrolMaxX: 1.6,
+      hp: 3,
+      maxHp: 3,
+      vest: 3,
+      alive: true,
+      windingUp: false,
+      fireCooldown: 10,
+    });
+    state.terrorists = [terr];
+
+    let vestAbsorbEvents = 0;
+    let directHitEvents = 0;
+    let shotsFired = 0;
+
+    for (let tick = 0; tick < 240 && terr.alive; tick += 1) {
+      const wantFire = state.john.pistolCooldown <= 1e-6;
+      if (wantFire) shotsFired += 1;
+      stepSimulation(state, { moveX: 0, moveY: -1, jump: false, fire: wantFire });
+      for (const ev of state.events) {
+        if (ev.type === 'vest_absorb' && ev.targetId === terr.id) vestAbsorbEvents += 1;
+        if (ev.type === 'hit' && ev.targetId === terr.id && ev.damage > 0) directHitEvents += 1;
+      }
+    }
+
+    expect(terr.alive).toBe(false);
+    expect(shotsFired).toBe(3);
+    expect(vestAbsorbEvents).toBe(0);
+    expect(directHitEvents).toBe(3);
+
+    const droppedVest = state.groundItems.find((g) => g.kind === 'vest');
+    expect(droppedVest).toBeDefined();
+    expect(droppedVest?.durability).toBe(3);
+
+    // John walks over and picks up the intact vest automatically
+    for (let tick = 0; tick < 120 && state.john.vest === 0; tick += 1) {
+      stepSimulation(state, { moveX: 1, moveY: 0, jump: false, fire: false });
+    }
+    expect(state.john.vest).toBe(3);
+  });
+
+  it('drops a vest-2 after 1 high chest shot followed by 3 low shots', () => {
+    const state = createSimulation(1602);
+    state.building.floors[0].obstacles = [];
+    state.building.floors[0].glassPatches = [];
+    const terr = state.terrorists[0];
+    placeJohn(state, 0, 1.0);
+    state.john.facing = 1;
+
+    Object.assign(terr, {
+      floorIndex: 0,
+      x: 1.35,
+      y: 0,
+      vx: 0,
+      facing: -1,
+      crouching: false,
+      mode: 'patrol',
+      pauseRemaining: 10,
+      patrolMinX: 1.2,
+      patrolMaxX: 1.6,
+      hp: 3,
+      maxHp: 3,
+      vest: 3,
+      alive: true,
+      windingUp: false,
+      fireCooldown: 10,
+    });
+    state.terrorists = [terr];
+
+    // 1 standing (high) shot hits the chest vest: vest 3 -> 2, hp stays 3
+    let vestAbsorbEvents = 0;
+    stepSimulation(state, { moveX: 0, moveY: 0, jump: false, fire: true });
+    for (let tick = 0; tick < 40 && terr.vest === 3; tick += 1) {
+      stepSimulation(state, NEUTRAL);
+      for (const ev of state.events) {
+        if (ev.type === 'vest_absorb' && ev.targetId === terr.id) vestAbsorbEvents += 1;
+      }
+    }
+    expect(vestAbsorbEvents).toBe(1);
+    expect(terr.vest).toBe(2);
+    expect(terr.hp).toBe(3);
+
+    // 3 crouched (low) shots bypass the remaining vest and kill the terrorist
+    let lowShots = 0;
+    for (let tick = 0; tick < 240 && terr.alive; tick += 1) {
+      const wantFire = state.john.pistolCooldown <= 1e-6;
+      if (wantFire) lowShots += 1;
+      stepSimulation(state, { moveX: 0, moveY: -1, jump: false, fire: wantFire });
+    }
+    expect(terr.alive).toBe(false);
+    expect(lowShots).toBe(3);
+
+    const droppedVest = state.groundItems.find((g) => g.kind === 'vest');
+    expect(droppedVest).toBeDefined();
+    expect(droppedVest?.durability).toBe(2);
+  });
+
+  it('kills a vest-3 terrorist in 3 crouched shots from atop a crate (head height) and drops intact vest-3', () => {
+    const state = createSimulation(1603);
+    const crate = {
+      id: 'headshot-crate',
+      kind: 'metal_crate' as const,
+      material: 'metal' as const,
+      x: 0.94,
+      y: 0,
+      width: DEFAULT_SIM_PARAMS.crateWidth,
+      height: DEFAULT_SIM_PARAMS.crateHeight,
+    };
+    state.building.floors[0].obstacles = [crate];
+    state.building.floors[0].glassPatches = [];
+    const terr = state.terrorists[0];
+    placeJohn(state, 0, crate.x + crate.width * 0.5);
+    state.john.y = crate.height;
+    state.john.standingOnId = crate.id;
+    state.john.grounded = true;
+    state.john.facing = 1;
+
+    Object.assign(terr, {
+      floorIndex: 0,
+      x: 1.35,
+      y: 0,
+      vx: 0,
+      facing: -1,
+      crouching: false,
+      openingShotFired: false,
+      mode: 'chase',
+      pauseRemaining: 10,
+      patrolMinX: 1.2,
+      patrolMaxX: 1.6,
+      hp: 3,
+      maxHp: 3,
+      vest: 3,
+      alive: true,
+      windingUp: true,
+      windupRemaining: 10,
+      fireCooldown: 10,
+    });
+    state.terrorists = [terr];
+
+    let vestAbsorbEvents = 0;
+    let shotsFired = 0;
+    for (let tick = 0; tick < 240 && terr.alive; tick += 1) {
+      const wantFire = state.john.pistolCooldown <= 1e-6;
+      if (wantFire) shotsFired += 1;
+      stepSimulation(state, { moveX: 0, moveY: -1, jump: false, fire: wantFire });
+      for (const ev of state.events) {
+        if (ev.type === 'vest_absorb' && ev.targetId === terr.id) vestAbsorbEvents += 1;
+      }
+    }
+
+    expect(terr.alive).toBe(false);
+    expect(shotsFired).toBe(3);
+    expect(vestAbsorbEvents).toBe(0);
+
+    const droppedVest = state.groundItems.find((g) => g.kind === 'vest');
+    expect(droppedVest).toBeDefined();
+    expect(droppedVest?.durability).toBe(3);
+  });
+
+  it('requires 6 high chest shots to kill a vest-3 terrorist and drops no vest', () => {
+    const state = createSimulation(1604);
+    state.building.floors[0].obstacles = [];
+    state.building.floors[0].glassPatches = [];
+    const terr = state.terrorists[0];
+    placeJohn(state, 0, 1.0);
+    state.john.facing = 1;
+
+    Object.assign(terr, {
+      floorIndex: 0,
+      x: 1.35,
+      y: 0,
+      vx: 0,
+      facing: -1,
+      crouching: false,
+      mode: 'patrol',
+      pauseRemaining: 10,
+      patrolMinX: 1.2,
+      patrolMaxX: 1.6,
+      hp: 3,
+      maxHp: 3,
+      vest: 3,
+      alive: true,
+      windingUp: false,
+      fireCooldown: 10,
+    });
+    state.terrorists = [terr];
+
+    let vestAbsorbEvents = 0;
+    let shotsFired = 0;
+    for (let tick = 0; tick < 360 && terr.alive; tick += 1) {
+      const wantFire = state.john.pistolCooldown <= 1e-6;
+      if (wantFire) shotsFired += 1;
+      stepSimulation(state, { moveX: 0, moveY: 0, jump: false, fire: wantFire });
+      for (const ev of state.events) {
+        if (ev.type === 'vest_absorb' && ev.targetId === terr.id) vestAbsorbEvents += 1;
+      }
+    }
+
+    expect(terr.alive).toBe(false);
+    expect(shotsFired).toBe(6);
+    expect(vestAbsorbEvents).toBe(3);
+    expect(state.groundItems.some((g) => g.kind === 'vest')).toBe(false);
+  });
+
+  it('keeps John vest absorbing low shots from terrorists', () => {
+    const state = createSimulation(1605, { initialVest: 3 });
+    state.building.floors[0].obstacles = [];
+    state.building.floors[0].glassPatches = [];
+    placeJohn(state, 0, 1.0);
+    state.john.spawnProtectionRemaining = 0;
+    state.john.hp = 3;
+    state.john.vest = 3;
+
+    // Inject an incoming low horizontal bullet fired by a terrorist
+    state.bullets.push({
+      id: state.nextBulletId++,
+      ownerId: 't-1',
+      x: 0.9,
+      y: DEFAULT_SIM_PARAMS.johnHeight * DEFAULT_SIM_PARAMS.crouchedMuzzleHeightFraction,
+      vx: DEFAULT_SIM_PARAMS.bulletSpeed,
+      vy: 0,
+      remainingRange: DEFAULT_SIM_PARAMS.bulletMaxRange,
+      shotHeight: 'low',
+    });
+
+    let vestAbsorbEvents = 0;
+    for (let tick = 0; tick < 30; tick += 1) {
+      stepSimulation(state, NEUTRAL);
+      for (const ev of state.events) {
+        if (ev.type === 'vest_absorb' && ev.targetId === 'john') vestAbsorbEvents += 1;
+      }
+    }
+
+    expect(vestAbsorbEvents).toBe(1);
+    expect(state.john.vest).toBe(2);
+    expect(state.john.hp).toBe(3);
+  });
+});

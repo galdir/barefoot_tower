@@ -162,6 +162,8 @@ export const DEFAULT_SIM_PARAMS = {
   vestSpawnChance: 0.25,
   /** New vest absorbs this many ballistic/explosive damage points */
   vestMaxDurability: 3,
+  /** Upper boundary of terrorist torso covered by vest as fraction of current height (shots above bypass vest as headshots) */
+  vestTopFraction: 0.78,
 
   /** Duration dropped sneakers and vests remain on the ground (s) */
   equipmentLifetimeSec: 30.0,

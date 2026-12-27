@@ -171,14 +171,16 @@ export async function createGameRenderer(
           duration: 0.14,
         });
       } else if (ev.type === 'hit') {
-        sparks.push({
-          x: ev.x,
-          y: ev.y,
-          color: ev.blockedByProtection ? 0x6ce5ff : 0xff4d5a,
-          radius: 0.032,
-          expiresAt: simTime + 0.24,
-          duration: 0.24,
-        });
+        if (ev.blockedByProtection || ev.damage > 0) {
+          sparks.push({
+            x: ev.x,
+            y: ev.y,
+            color: ev.blockedByProtection ? 0x6ce5ff : 0xff4d5a,
+            radius: 0.032,
+            expiresAt: simTime + 0.24,
+            duration: 0.24,
+          });
+        }
       } else if (ev.type === 'vest_absorb') {
         sparks.push({
           x: ev.x,
