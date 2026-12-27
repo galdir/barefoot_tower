@@ -101,6 +101,39 @@ export interface BulletState {
   hasReflected: boolean;
 }
 
+export type ContextualAction = 'elevator' | 'duct' | 'stair' | null;
+
+export type ElevatorTripPhase = 'selecting' | 'closing' | 'traveling' | 'arriving';
+
+export interface ElevatorTripState {
+  phase: ElevatorTripPhase;
+  fromFloor: number;
+  targetFloor: number;
+  x: number;
+  /** Remaining duration of current phase (s); 0 while 'selecting' */
+  phaseRemaining: number;
+  /** Total duration of current phase (s) */
+  phaseDuration: number;
+}
+
+export interface ElevatorDoorVisual {
+  readonly floorIndex: number;
+  /** 0 = completely closed, 1 = completely open */
+  openProgress: number;
+  /** Remaining visual arrival beacon highlight duration (s) */
+  arrivalSignalRemaining: number;
+}
+
+export interface DuctTripState {
+  fromFloor: number;
+  targetFloor: number;
+  exitX: number;
+  remaining: number;
+  duration: number;
+  /** True during the final 0.5 s when the destination grate shakes and emits dust */
+  warningActive: boolean;
+}
+
 export type SimEvent =
   | { type: 'shot'; ownerId: string; x: number; y: number; angle: number }
   | { type: 'ricochet'; x: number; y: number; material: SurfaceMaterial }
@@ -116,7 +149,12 @@ export type SimEvent =
     }
   | { type: 'death'; targetId: string; x: number; y: number }
   | { type: 'respawn'; targetId: string; x: number; y: number }
-  | { type: 'noise'; source: NoiseSource; floorIndex: number; x: number };
+  | { type: 'noise'; source: NoiseSource; floorIndex: number; x: number }
+  | { type: 'elevator_arrived'; floorIndex: number; x: number }
+  | { type: 'elevator_opened'; floorIndex: number; x: number }
+  | { type: 'duct_enter'; fromFloor: number; targetFloor: number; x: number }
+  | { type: 'duct_warning'; floorIndex: number; x: number }
+  | { type: 'duct_exit'; floorIndex: number; x: number };
 
 export interface StairFlight {
   readonly fromFloor: number;
@@ -213,6 +251,14 @@ export interface JohnState {
   respawnRemaining: number;
   /** Remaining spawn/respawn protection timer in seconds */
   spawnProtectionRemaining: number;
+  /** Remaining cooldown after exiting elevator or duct before either transport can be used again (s) */
+  transportCooldownRemaining: number;
+  /** Active elevator interaction/trip state, or null */
+  elevatorTrip: ElevatorTripState | null;
+  /** Active duct travel state, or null */
+  ductTrip: DuctTripState | null;
+  /** Contextual action that upward input would currently trigger */
+  contextualAction: ContextualAction;
   /** Minimum interval cooldown before next pistol shot (s) */
   pistolCooldown: number;
   /** Active manual aim flag */
@@ -250,6 +296,10 @@ export interface PlayerInput {
   aimCancel?: boolean;
   /** True on release tick when attempting to fire */
   fire?: boolean;
+  /** 0-based destination floor selected from the elevator UI */
+  selectElevatorFloor?: number | null;
+  /** True when explicitly closing/cancelling the elevator selector */
+  cancelTransport?: boolean;
 }
 
 export interface CorridorState {
@@ -270,6 +320,7 @@ export interface SimState {
   terrorists: TerroristState[];
   camera: CameraState;
   building: BuildingState;
+  elevatorDoors: ElevatorDoorVisual[];
   corridor: CorridorState;
   bullets: BulletState[];
   pendingNoises: NoiseEvent[];

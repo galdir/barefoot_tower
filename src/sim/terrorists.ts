@@ -263,6 +263,10 @@ export function canTerroristSeeJohn(
 ): boolean {
   if (!t.alive || !john.alive) return false;
   if (john.spawnProtectionRemaining > TIMER_EPS) return false;
+  if (john.ductTrip) return false;
+  if (john.elevatorTrip && (john.elevatorTrip.phase === 'traveling' || john.elevatorTrip.phase === 'arriving')) {
+    return false;
+  }
   if (!isJohnOnTerroristFloor(john, floor, params)) return false;
 
   const origin = getTerroristMuzzle(t, params);

@@ -9,6 +9,8 @@ export interface InputController {
   setAim(active: boolean, angle: number): void;
   cancelAim(): void;
   requestFire(angle?: number): void;
+  selectElevatorFloor(floorIndex: number): void;
+  cancelTransport(): void;
   dispose(): void;
 }
 
@@ -25,6 +27,8 @@ export function createInputController(): InputController {
   let aimAngle = 0;
   let pendingCancel = false;
   let pendingFire = false;
+  let pendingElevatorFloor: number | null = null;
+  let pendingCancelTransport = false;
 
   const isTypingTarget = (target: EventTarget | null): boolean => {
     if (!(target instanceof HTMLElement)) return false;
@@ -101,6 +105,8 @@ export function createInputController(): InputController {
     }
     aimActive = false;
     pendingFire = false;
+    pendingElevatorFloor = null;
+    pendingCancelTransport = false;
   };
 
   const onVisibilityChange = () => {
@@ -122,8 +128,12 @@ export function createInputController(): InputController {
       const moveY = Math.abs(joystickY) > 0.01 ? joystickY : keyboardY;
       const fire = pendingFire && !pendingCancel;
       const aimCancel = pendingCancel;
+      const selectElevatorFloor = pendingElevatorFloor;
+      const cancelTransport = pendingCancelTransport;
       pendingFire = false;
       pendingCancel = false;
+      pendingElevatorFloor = null;
+      pendingCancelTransport = false;
       return {
         moveX: Math.max(-1, Math.min(1, moveX)),
         moveY: Math.max(-1, Math.min(1, moveY)),
@@ -132,6 +142,8 @@ export function createInputController(): InputController {
         aimAngle,
         aimCancel,
         fire,
+        selectElevatorFloor,
+        cancelTransport,
       };
     },
     neutralize,
@@ -166,6 +178,14 @@ export function createInputController(): InputController {
       aimActive = false;
       pendingFire = true;
       pendingCancel = false;
+    },
+    selectElevatorFloor(floorIndex: number) {
+      pendingElevatorFloor = floorIndex;
+      pendingCancelTransport = false;
+    },
+    cancelTransport() {
+      pendingElevatorFloor = null;
+      pendingCancelTransport = true;
     },
     dispose() {
       window.removeEventListener('keydown', onKeyDown);

@@ -16,6 +16,17 @@ import {
   pickJohnRespawnPoint,
   stepTerrorists,
 } from './terrorists.js';
+import {
+  STAIR_FLOOR_DETACH_TOL,
+  createElevatorDoors,
+  getContextualAction,
+  isJohnHiddenInTransport,
+  isJohnProtected,
+  stepDuctTrip,
+  stepElevatorDoorVisuals,
+  stepElevatorTrip,
+  tryStartTransport,
+} from './transport.js';
 import type {
   BuildingState,
   BulletState,
@@ -27,7 +38,6 @@ import type {
 
 const EPS = 1e-6;
 const STAIR_INPUT_DEADZONE = 0.15;
-const STAIR_FLOOR_DETACH_TOL = 0.025;
 
 export interface SimulationOptions extends Partial<SimParams> {
   obstacles?: readonly Obstacle[];
@@ -138,6 +148,10 @@ export function createSimulation(seed: number, options?: SimulationOptions): Sim
       alive: true,
       respawnRemaining: 0,
       spawnProtectionRemaining: params.spawnProtectionSec,
+      transportCooldownRemaining: 0,
+      elevatorTrip: null,
+      ductTrip: null,
+      contextualAction: null,
       pistolCooldown: 0,
       aiming: false,
       aimAngle: 0,
@@ -152,12 +166,14 @@ export function createSimulation(seed: number, options?: SimulationOptions): Sim
       lookAhead: 0,
     },
     building,
+    elevatorDoors: createElevatorDoors(building.floorCount),
     corridor: corridorForFloor(spawnFloor),
     bullets: [],
     pendingNoises: [],
     events: [],
   };
   initialState.terrorists = createTerrorists(initialState, params, params.terroristCount);
+  initialState.john.contextualAction = getContextualAction(initialState, params);
   return initialState;
 }
 
@@ -227,16 +243,21 @@ export function stepSimulation(
   // Decrement timers cleanly (with float tolerance so exact 30/120/180 tick limits match spec)
   john.pistolCooldown = decrementTimer(john.pistolCooldown, dt);
   john.spawnProtectionRemaining = decrementTimer(john.spawnProtectionRemaining, dt);
+  john.transportCooldownRemaining = decrementTimer(john.transportCooldownRemaining, dt);
   john.hitFlashRemaining = decrementTimer(john.hitFlashRemaining, dt);
 
   let moveX = 0;
   let moveY = 0;
+  let transportHandled = false;
 
   if (!john.alive) {
     john.vx = 0;
     john.vy = 0;
     john.aiming = false;
     john.onStairId = null;
+    john.elevatorTrip = null;
+    john.ductTrip = null;
+    john.contextualAction = null;
     john.jumpWasHeld = input.jump;
     john.respawnRemaining = Math.max(0, john.respawnRemaining - dt);
     if (john.respawnRemaining <= TIMER_EPS) {
@@ -246,8 +267,16 @@ export function stepSimulation(
     moveX = clampMoveInput(input.moveX);
     moveY = clampMoveInput(input.moveY ?? 0);
 
-    // 0. Stair attachment check when not currently on a stair (explicit W/S at current floor flight entry/exit)
-    if (!john.onStairId && Math.abs(moveY) > STAIR_INPUT_DEADZONE) {
+    if (john.elevatorTrip) {
+      transportHandled = stepElevatorTrip(state, input, dt, params);
+    } else if (john.ductTrip) {
+      transportHandled = stepDuctTrip(state, input, dt, params);
+    } else if (!john.onStairId && tryStartTransport(state, input, params)) {
+      transportHandled = true;
+    }
+
+    // 0. Stair attachment check when not currently on a stair or transport
+    if (!transportHandled && !john.onStairId && Math.abs(moveY) > STAIR_INPUT_DEADZONE) {
       const currentFloorIdx = getActiveFloorIndexForJohn(john.y, building);
       const currentFloorY = currentFloorIdx * building.floorHeight;
       const alignedWithFloor = Math.abs(john.y - currentFloorY) <= STAIR_FLOOR_DETACH_TOL;
@@ -272,7 +301,7 @@ export function stepSimulation(
       }
     }
 
-    const activeStair = findStairById(building, john.onStairId);
+    const activeStair = transportHandled ? null : findStairById(building, john.onStairId);
     if (activeStair) {
       // Climbing / stopping mid-stair along inclined zigzag flights: no gravity, no jump, silent, aim stays available
       const stairMinY = activeStair.bottomFloor * building.floorHeight;
@@ -317,7 +346,7 @@ export function stepSimulation(
       }
     }
 
-    if (!john.onStairId) {
+    if (!transportHandled && !john.onStairId) {
       // Normal horizontal walking and vertical jumping on the current floor
       const floorIndex = getActiveFloorIndexForJohn(john.y, building);
       const floor = building.floors[floorIndex];
@@ -426,11 +455,15 @@ export function stepSimulation(
     }
 
     // Update John's current floor index & keep state.corridor synced
-    john.floorIndex = getActiveFloorIndexForJohn(john.y, building);
-    state.corridor = corridorForFloor(building.floors[john.floorIndex]);
+    if (!john.elevatorTrip && !john.ductTrip) {
+      john.floorIndex = getActiveFloorIndexForJohn(john.y, building);
+      state.corridor = corridorForFloor(building.floors[john.floorIndex]);
+    }
 
-    // 5. Manual 360° aim, cancel, and pistol fire (never reduces walk speed; available on stairs)
-    if (input.aimCancel) {
+    // 5. Manual 360° aim, cancel, and pistol fire (never reduces walk speed; available on stairs; disabled during travel)
+    if (john.ductTrip || (john.elevatorTrip && john.elevatorTrip.phase !== 'selecting')) {
+      john.aiming = false;
+    } else if (input.aimCancel) {
       john.aiming = false;
     } else {
       if (typeof input.aimAngle === 'number' && Number.isFinite(input.aimAngle)) {
@@ -446,7 +479,12 @@ export function stepSimulation(
         john.aiming = false;
       }
     }
+
+    john.contextualAction = getContextualAction(state, params);
   }
+
+  // Advance elevator door visuals and arrival beacons
+  stepElevatorDoorVisuals(state, dt, params);
 
   // 6. Advance active projectiles first (allows simultaneous deaths & posthumous kills)
   stepBullets(state, dt, params);
@@ -515,10 +553,14 @@ function respawnJohn(state: SimState, params: SimParams): void {
   john.alive = true;
   john.respawnRemaining = 0;
   john.spawnProtectionRemaining = params.spawnProtectionSec;
+  john.transportCooldownRemaining = 0;
+  john.elevatorTrip = null;
+  john.ductTrip = null;
   john.pistolCooldown = 0;
   john.aiming = false;
   john.hitFlashRemaining = 0;
   state.corridor = corridorForFloor(floor);
+  john.contextualAction = getContextualAction(state, params);
   state.events.push({ type: 'respawn', targetId: 'john', x: john.x, y: john.y });
 }
 
@@ -620,7 +662,7 @@ function stepBullets(state: SimState, dt: number, params: SimParams): void {
         return currentBest;
       };
 
-      if (john.alive && (b.ownerId !== 'john' || b.hasReflected)) {
+      if (john.alive && !isJohnHiddenInTransport(john) && (b.ownerId !== 'john' || b.hasReflected)) {
         bestHit = checkTarget('john', john.x, john.y, -1, bestHit);
       }
 
@@ -634,7 +676,7 @@ function stepBullets(state: SimState, dt: number, params: SimParams): void {
       if (bestHit) {
         alive = false;
         if (bestHit.kind === 'john') {
-          if (john.spawnProtectionRemaining > TIMER_EPS) {
+          if (isJohnProtected(john)) {
             state.events.push({
               type: 'hit',
               targetId: 'john',

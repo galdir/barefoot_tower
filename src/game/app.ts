@@ -76,7 +76,17 @@ export async function mountGame(root: HTMLElement): Promise<void> {
           </div>
         </header>
 
-        <div class="viewport-frame" id="viewport-frame"></div>
+        <div class="viewport-frame" id="viewport-frame">
+          <div class="elevator-selector hidden" id="elevator-selector" role="dialog" aria-label="Escolher andar do elevador">
+            <span class="elevator-selector-title">Andar</span>
+            <button type="button" class="elevator-floor-btn" data-floor="4">5</button>
+            <button type="button" class="elevator-floor-btn" data-floor="3">4</button>
+            <button type="button" class="elevator-floor-btn" data-floor="2">3</button>
+            <button type="button" class="elevator-floor-btn" data-floor="1">2</button>
+            <button type="button" class="elevator-floor-btn" data-floor="0">1</button>
+            <button type="button" class="elevator-floor-btn elevator-cancel-btn" id="elevator-cancel-btn" aria-label="Cancelar">×</button>
+          </div>
+        </div>
 
         <footer class="controls-bar" id="controls-bar">
           <div class="joystick-zone" id="joystick-zone" aria-label="Controle direcional esquerdo">
@@ -108,6 +118,11 @@ export async function mountGame(root: HTMLElement): Promise<void> {
   const hudAmmo = mustGet<HTMLElement>(root, '#hud-ammo');
   const hudTime = mustGet<HTMLElement>(root, '#hud-time');
   const viewportFrame = mustGet<HTMLElement>(root, '#viewport-frame');
+  const elevatorSelector = mustGet<HTMLElement>(root, '#elevator-selector');
+  const elevatorCancelBtn = mustGet<HTMLButtonElement>(root, '#elevator-cancel-btn');
+  const elevatorFloorBtns = Array.from(
+    root.querySelectorAll<HTMLButtonElement>('.elevator-floor-btn[data-floor]'),
+  );
   const controlsBar = mustGet<HTMLElement>(root, '#controls-bar');
   const joystickZone = mustGet<HTMLElement>(root, '#joystick-zone');
   const joystickThumb = mustGet<HTMLElement>(root, '#joystick-thumb');
@@ -452,6 +467,26 @@ export async function mountGame(root: HTMLElement): Promise<void> {
     });
   }
 
+  for (const btn of elevatorFloorBtns) {
+    btn.addEventListener('pointerdown', (e) => {
+      e.stopPropagation();
+    });
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const idx = Number.parseInt(btn.dataset.floor ?? '', 10);
+      if (Number.isInteger(idx)) {
+        input.selectElevatorFloor(idx);
+      }
+    });
+  }
+  elevatorCancelBtn.addEventListener('pointerdown', (e) => {
+    e.stopPropagation();
+  });
+  elevatorCancelBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    input.cancelTransport();
+  });
+
   // Main render + fixed-timestep simulation loop
   const tickFrame = (timestampMs: number) => {
     if (lastRenderTimestampMs !== null) {
@@ -486,6 +521,15 @@ export async function mountGame(root: HTMLElement): Promise<void> {
     hudFloor.dataset.floor = String(sim.john.floorIndex + 1);
     hudAmmo.textContent = 'Pistola ∞';
     hudTime.textContent = `${sim.time.toFixed(1)}s`;
+
+    const selectingFloor = sim.john.elevatorTrip?.phase === 'selecting';
+    elevatorSelector.classList.toggle('hidden', !selectingFloor);
+    if (selectingFloor) {
+      for (const btn of elevatorFloorBtns) {
+        const idx = Number.parseInt(btn.dataset.floor ?? '', 10);
+        btn.classList.toggle('current', idx === sim.john.floorIndex);
+      }
+    }
 
     rafId = window.requestAnimationFrame(tickFrame);
   };

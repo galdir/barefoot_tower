@@ -4,6 +4,7 @@ import {
   computePistolTrajectory,
   getMuzzlePosition,
   getTerroristMuzzle,
+  isJohnHiddenInTransport,
   type Obstacle,
   type SimEvent,
   type SimParams,
@@ -95,6 +96,18 @@ export async function createGameRenderer(
   });
   respawnText.anchor.set(0.5, 1);
   respawnText.visible = false;
+  const actionBadgeText = new Text({
+    text: '',
+    style: new TextStyle({
+      fontFamily: 'system-ui, sans-serif',
+      fontSize: 10,
+      fontWeight: '800',
+      fill: 0x0b1020,
+      letterSpacing: 0.4,
+    }),
+  });
+  actionBadgeText.anchor.set(0.5, 0.5);
+  actionBadgeText.visible = false;
   worldLayer.addChild(
     backdropGfx,
     accessesGfx,
@@ -107,6 +120,7 @@ export async function createGameRenderer(
     fxGfx,
     dimOverlayGfx,
     respawnText,
+    actionBadgeText,
   );
 
   const sparks: VisualSpark[] = [];
@@ -189,6 +203,24 @@ export async function createGameRenderer(
           expiresAt: simTime + 0.45,
           duration: 0.45,
         });
+      } else if (ev.type === 'elevator_arrived') {
+        sparks.push({
+          x: ev.x,
+          y: ev.floorIndex * DEFAULT_SIM_PARAMS.floorHeight + DEFAULT_SIM_PARAMS.floorHeight * 0.45,
+          color: 0xffd166,
+          radius: 0.09,
+          expiresAt: simTime + 0.6,
+          duration: 0.6,
+        });
+      } else if (ev.type === 'duct_exit') {
+        sparks.push({
+          x: ev.x,
+          y: ev.floorIndex * DEFAULT_SIM_PARAMS.floorHeight + DEFAULT_SIM_PARAMS.floorHeight * 0.85,
+          color: 0xb7d3ff,
+          radius: 0.065,
+          expiresAt: simTime + 0.35,
+          duration: 0.35,
+        });
       }
     }
   };
@@ -219,7 +251,7 @@ export async function createGameRenderer(
     drawObstacles(obstaclesGfx, visibleObstacles, ppu, toScreenX, toScreenY);
     drawPrediction(predictionGfx, state, activeParams, ppu, toScreenX, toScreenY);
     drawTerrorists(terroristsGfx, state, activeParams, ppu, toScreenX, toScreenY);
-    drawJohn(johnGfx, respawnText, state, activeParams, ppu, toScreenX, toScreenY);
+    drawJohn(johnGfx, respawnText, actionBadgeText, state, activeParams, ppu, toScreenX, toScreenY);
     drawBullets(bulletsGfx, state, ppu, toScreenX, toScreenY);
     drawFx(fxGfx, sparks, state, viewW, viewH, ppu, toScreenX, toScreenY);
 
@@ -317,22 +349,38 @@ function drawBackdrop(
       gfx.rect(sx - 4, yTop, 8, floorPx).fill(isActive ? 0x2b344d : 0x1b2236);
     }
 
-    // Central reserved elevator door
+    // Central elevator door with live open/close animation and arrival beacon
     const elev = floor.elevator;
+    const elevDoorState = state.elevatorDoors[floor.index];
+    const openProgress = elevDoorState ? elevDoorState.openProgress : 1;
+    const arrivalActive = elevDoorState ? elevDoorState.arrivalSignalRemaining > 0 : false;
     const elevW = elev.width * ppu;
     const elevH = floorPx * 0.66;
     const elevX = toScreenX(elev.x - elev.width / 2);
     const slabH = Math.max(8, floorPx * 0.08);
     const elevY = yBottom - slabH - elevH;
+    // Outer frame & dark interior cab
     accessesGfx.rect(elevX - 4, elevY - 8, elevW + 8, elevH + 8).fill(0x28324a);
-    accessesGfx.rect(elevX, elevY, elevW, elevH).fill(0x41506b);
-    accessesGfx.rect(elevX, elevY, elevW, elevH).stroke({ color: 0x8ea4c9, width: 1.5 });
-    accessesGfx.moveTo(elevX + elevW / 2, elevY).lineTo(elevX + elevW / 2, elevY + elevH).stroke({
-      color: 0x1e293b,
-      width: 2,
+    accessesGfx.rect(elevX, elevY, elevW, elevH).fill(arrivalActive ? 0x26324d : 0x101726);
+    // Sliding left & right door leaves (openProgress=0 closed, 1 open)
+    const closedLeafW = elevW * 0.5;
+    const leafW = Math.max(4, closedLeafW * (1 - openProgress * 0.88));
+    accessesGfx.rect(elevX, elevY, leafW, elevH).fill(0x4a5a78);
+    accessesGfx.rect(elevX + elevW - leafW, elevY, leafW, elevH).fill(0x4a5a78);
+    accessesGfx.rect(elevX, elevY, elevW, elevH).stroke({
+      color: arrivalActive ? 0xffd166 : 0x8ea4c9,
+      width: arrivalActive ? 2.5 : 1.5,
     });
-    // Small elevator call indicator light
-    accessesGfx.circle(elevX + elevW / 2, elevY - 4, 2.5).fill(0xf5b942);
+    // Elevator call / arrival indicator light
+    const beaconPulse = arrivalActive ? 0.5 + 0.5 * Math.sin(state.time * 22) : 0;
+    accessesGfx
+      .circle(elevX + elevW / 2, elevY - 4, arrivalActive ? 4 + beaconPulse * 2 : 2.5)
+      .fill(arrivalActive ? 0xffd166 : 0xf5b942);
+    if (arrivalActive) {
+      accessesGfx
+        .circle(elevX + elevW / 2, elevY + elevH * 0.5, elevW * (0.45 + beaconPulse * 0.25))
+        .stroke({ color: 0xffd166, width: 2, alpha: 0.55 - beaconPulse * 0.2 });
+    }
 
     // Alternating duct entrance grate (wall/floor level) and ceiling exit vent
     const duct = floor.duct;
@@ -349,11 +397,30 @@ function drawBackdrop(
       });
     }
 
-    // Ceiling exit vent on the opposite side
-    const exitX = toScreenX(duct.exitX - duct.width / 2);
+    // Ceiling exit vent on the opposite side (shakes and drops dust during last 0.5 s of duct trip)
+    const activeDuctWarning =
+      state.john.ductTrip !== null &&
+      state.john.ductTrip.warningActive &&
+      state.john.ductTrip.targetFloor === floor.index;
+    const shakeX = activeDuctWarning ? Math.sin(state.time * 65) * 3 : 0;
+    const exitX = toScreenX(duct.exitX - duct.width / 2) + shakeX;
     const exitH = 10;
-    accessesGfx.rect(exitX, yTop + 2, ductW, exitH).fill(0x1c2536);
-    accessesGfx.rect(exitX, yTop + 2, ductW, exitH).stroke({ color: 0x5c7399, width: 1.5 });
+    accessesGfx.rect(exitX, yTop + 2, ductW, exitH).fill(activeDuctWarning ? 0x3b4863 : 0x1c2536);
+    accessesGfx.rect(exitX, yTop + 2, ductW, exitH).stroke({
+      color: activeDuctWarning ? 0xffd166 : 0x5c7399,
+      width: activeDuctWarning ? 2 : 1.5,
+    });
+    if (activeDuctWarning) {
+      for (let p = 0; p < 5; p += 1) {
+        const px = exitX + ductW * ((p + 0.5) / 5) + Math.sin(state.time * 19 + p * 2.1) * 4;
+        const dropFrac = ((state.time * 3.4 + p * 0.27) % 1);
+        const py = yTop + exitH + 4 + dropFrac * (floorPx * 0.45);
+        accessesGfx.circle(px, py, 2.5 - dropFrac * 1.1).fill({
+          color: 0xd8d2c5,
+          alpha: (1 - dropFrac) * 0.85,
+        });
+      }
+    }
 
     // Floor slab
     gfx.rect(0, yBottom - slabH, viewW, slabH).fill(0x3a435a);
@@ -660,6 +727,7 @@ function drawFx(
 function drawJohn(
   gfx: Graphics,
   respawnText: Text,
+  actionBadgeText: Text,
   state: SimState,
   params: SimParams,
   ppu: number,
@@ -680,6 +748,14 @@ function drawJohn(
     respawnText.x = dx;
     respawnText.y = dy - w * 0.55;
     respawnText.text = `${Math.ceil(john.respawnRemaining)}`;
+    actionBadgeText.visible = false;
+    return;
+  }
+
+  // Hide John while traveling inside a closed elevator or duct
+  if (isJohnHiddenInTransport(john)) {
+    respawnText.visible = false;
+    actionBadgeText.visible = false;
     return;
   }
 
@@ -783,6 +859,32 @@ function drawJohn(
       width: 2,
       alpha: pulse,
     });
+  }
+
+  // Contextual upward action icon badge above John (elevator / duct / stair)
+  if (john.contextualAction) {
+    const badgeLabel =
+      john.contextualAction === 'elevator'
+        ? '▲ ELEV'
+        : john.contextualAction === 'duct'
+          ? '▲ DUTO'
+          : '▲ ESCADA';
+    const badgeW = john.contextualAction === 'stair' ? 60 : 50;
+    const badgeH = 18;
+    const badgeX = cx;
+    const badgeY = headY - 18;
+    gfx
+      .roundRect(badgeX - badgeW / 2, badgeY - badgeH / 2, badgeW, badgeH, 5)
+      .fill({ color: 0xffd166, alpha: 0.94 });
+    gfx
+      .roundRect(badgeX - badgeW / 2, badgeY - badgeH / 2, badgeW, badgeH, 5)
+      .stroke({ color: 0x0b1020, width: 1.5 });
+    actionBadgeText.visible = true;
+    actionBadgeText.text = badgeLabel;
+    actionBadgeText.x = badgeX;
+    actionBadgeText.y = badgeY;
+  } else {
+    actionBadgeText.visible = false;
   }
 }
 

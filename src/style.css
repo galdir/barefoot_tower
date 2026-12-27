@@ -163,6 +163,66 @@ body,
   touch-action: none;
 }
 
+.elevator-selector {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 15;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  padding: 8px;
+  border-radius: 12px;
+  background: rgba(11, 16, 32, 0.94);
+  border: 2px solid var(--accent);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
+}
+
+.elevator-selector.hidden {
+  display: none;
+}
+
+.elevator-selector-title {
+  font-size: 10px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--accent);
+}
+
+.elevator-floor-btn {
+  appearance: none;
+  width: 40px;
+  height: 30px;
+  border-radius: 7px;
+  border: 1px solid var(--panel-border);
+  background: #1a2642;
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.elevator-floor-btn:hover {
+  background: #273860;
+  border-color: var(--accent);
+}
+
+.elevator-floor-btn.current {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: #222e4a;
+}
+
+.elevator-cancel-btn {
+  background: #2a1d28;
+  border-color: #693444;
+  color: #ffb3c0;
+  height: 26px;
+}
+
 /* Touch controls bar reserved BELOW the viewport */
 .controls-bar {
   display: flex;

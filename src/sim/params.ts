@@ -107,6 +107,19 @@ export const DEFAULT_SIM_PARAMS = {
   hearingRangeExplosion: 2.0,
   hearingRangeElevator: 1.0,
   hearingRangeDuct: 0.5,
+
+  /** Elevator & duct transport parameters (M1 section 6) */
+  elevatorCloseDurationSec: 0.5,
+  elevatorTravelPerFloorSec: 0.5,
+  elevatorArrivalWaitSec: 1.0,
+  elevatorOpenDurationSec: 0.5,
+  elevatorArrivalSignalSec: 1.5,
+  ductTravelDurationSec: 1.5,
+  ductWarningWindowSec: 0.5,
+  transportCooldownSec: 2.0,
+  /** Strict upward input thresholds to separate vertical interaction from diagonal walking */
+  strictUpMinY: 0.5,
+  strictUpMaxAbsX: 0.35,
 } as const;
 
 export type SimParams = {
