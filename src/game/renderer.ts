@@ -1,9 +1,11 @@
 import { Application, Container, Graphics, Text, TextStyle } from 'pixi.js';
 import {
   DEFAULT_SIM_PARAMS,
+  computeGrenadeVelocity,
   getMuzzlePosition,
   getTerroristMuzzle,
   isJohnHiddenInTransport,
+  predictGrenadeTrajectory,
   type Obstacle,
   type SimEvent,
   type SimParams,
@@ -272,6 +274,23 @@ export async function createGameRenderer(
           expiresAt: simTime + 0.3,
           duration: 0.3,
         });
+      } else if (ev.type === 'explosion') {
+        sparks.push({
+          x: ev.x,
+          y: ev.y,
+          color: 0xff8c42,
+          radius: ev.radius,
+          expiresAt: simTime + 0.36,
+          duration: 0.36,
+        });
+        sparks.push({
+          x: ev.x,
+          y: ev.y,
+          color: 0xffd166,
+          radius: ev.radius * 0.55,
+          expiresAt: simTime + 0.22,
+          duration: 0.22,
+        });
       }
     }
   };
@@ -306,6 +325,7 @@ export async function createGameRenderer(
     drawTerrorists(terroristsGfx, state, activeParams, ppu, toScreenX, toScreenY);
     drawJohn(johnGfx, respawnText, actionBadgeText, state, activeParams, ppu, toScreenX, toScreenY);
     drawBullets(bulletsGfx, state, ppu, toScreenX, toScreenY);
+    drawGrenadesAndPreview(bulletsGfx, state, activeParams, ppu, toScreenX, toScreenY);
     drawFx(fxGfx, sparks, state, viewW, viewH, ppu, toScreenX, toScreenY);
 
     if (import.meta.env.DEV && debug?.visible && debugGfx && debugText) {
@@ -890,15 +910,23 @@ function drawJohn(
     });
   }
 
-  // Contextual upward action icon badge above John (elevator / duct / stair)
+  // Local red arrow over John when carrying the unique machine gun
+  if (john.specialWeapon === 'machine_gun' && john.specialAmmo > 0) {
+    const arrowY = john.contextualAction ? headY - 34 : headY - 12;
+    drawRedArrow(gfx, cx, arrowY, state.time);
+  }
+
+  // Contextual upward action icon badge above John (weapon / elevator / duct / stair)
   if (john.contextualAction) {
     const badgeLabel =
-      john.contextualAction === 'elevator'
-        ? '▲ ELEV'
-        : john.contextualAction === 'duct'
-          ? '▲ DUTO'
-          : '▲ ESCADA';
-    const badgeW = john.contextualAction === 'stair' ? 60 : 50;
+      john.contextualAction === 'weapon'
+        ? '▲ ARMA'
+        : john.contextualAction === 'elevator'
+          ? '▲ ELEV'
+          : john.contextualAction === 'duct'
+            ? '▲ DUTO'
+            : '▲ ESCADA';
+    const badgeW = john.contextualAction === 'stair' ? 60 : 52;
     const badgeH = 18;
     const badgeX = cx;
     const badgeY = headY - 18;
@@ -1057,6 +1085,70 @@ function drawTerrorists(
         alpha: t.jumpShotActive ? 0.95 : 0.75,
       });
     }
+
+    // Local red arrow above the terrorist carrying the unique machine gun
+    if (t.specialWeapon === 'machine_gun' && t.specialAmmo > 0) {
+      drawRedArrow(gfx, cx, feetY - h - 10, state.time);
+    }
+  }
+}
+
+function drawRedArrow(gfx: Graphics, cx: number, tipY: number, time: number) {
+  const bob = Math.sin(time * 7) * 3;
+  const y = tipY + bob;
+  gfx
+    .poly([cx, y, cx - 6, y - 10, cx + 6, y - 10])
+    .fill(0xff3b4e);
+  gfx
+    .poly([cx, y, cx - 6, y - 10, cx + 6, y - 10])
+    .stroke({ color: 0x0b1020, width: 1.5 });
+}
+
+function drawGrenadesAndPreview(
+  gfx: Graphics,
+  state: SimState,
+  params: SimParams,
+  ppu: number,
+  toScreenX: (x: number) => number,
+  toScreenY: (y: number) => number,
+) {
+  // Dotted parabola preview while John holds fire to charge a grenade
+  const { john } = state;
+  if (john.alive && john.specialWeapon === 'grenade' && john.grenadeCharging) {
+    const floor = state.building.floors[john.floorIndex];
+    if (floor) {
+      const muzzle = getMuzzlePosition(john, params);
+      const vel = computeGrenadeVelocity(john.facing, john.grenadeChargePower, params);
+      const pts = predictGrenadeTrajectory(
+        muzzle.x,
+        muzzle.y,
+        vel.x,
+        vel.y,
+        floor,
+        params,
+        params.grenadeFuseSec,
+        24,
+      );
+      for (let i = 1; i < pts.length; i += 1) {
+        const alpha = Math.max(0.2, 0.9 - (i / pts.length) * 0.65);
+        gfx.circle(toScreenX(pts[i].x), toScreenY(pts[i].y), i === pts.length - 1 ? 4.5 : 2.5).fill({
+          color: i === pts.length - 1 ? 0xff8c42 : 0xffd166,
+          alpha,
+        });
+      }
+    }
+  }
+
+  // Live thrown grenades
+  for (const g of state.grenades) {
+    const gx = toScreenX(g.x);
+    const gy = toScreenY(g.y);
+    const r = Math.max(4.5, 0.01 * ppu);
+    const blinkFast = g.fuseRemaining < 0.6 && Math.floor(state.time * 16) % 2 === 0;
+    gfx.circle(gx, gy, r).fill(blinkFast ? 0xff4d5a : 0x6b8f4e);
+    gfx.circle(gx, gy, r).stroke({ color: 0x0b1020, width: 1.5 });
+    // Tiny fuse spark
+    gfx.circle(gx, gy - r * 0.9, 2).fill(0xffd166);
   }
 }
 
@@ -1134,22 +1226,39 @@ function drawGroundItems(
         color: 0xe0faff,
         width: 1.5,
       });
-    } else {
+    } else if (item.kind === 'vest') {
       gfx.roundRect(cx - size * 0.55, fy - size * 0.85, size * 1.1, size * 1.05, 3).fill(0x4a6fa5);
       gfx.roundRect(cx - size * 0.55, fy - size * 0.85, size * 1.1, size * 1.05, 3).stroke({
         color: 0xb7d3ff,
         width: 1.5,
       });
+    } else if (item.kind === 'machine_gun') {
+      // Unique machine gun silhouette (never expires on ground) + local red arrow
+      gfx.roundRect(cx - size * 0.95, fy - size * 0.55, size * 1.9, size * 0.5, 2).fill(0x3a4252);
+      gfx.roundRect(cx - size * 0.95, fy - size * 0.55, size * 1.9, size * 0.5, 2).stroke({
+        color: 0xffb703,
+        width: 1.5,
+      });
+      gfx.rect(cx - size * 0.1, fy - size * 0.1, size * 0.3, size * 0.45).fill(0x232936);
+      drawRedArrow(gfx, cx, fy - size * 0.95, state.time);
+    } else {
+      // Combat grenade
+      const gr = size * 0.48;
+      gfx.circle(cx, fy - gr * 0.7, gr).fill(0x6b8f4e);
+      gfx.circle(cx, fy - gr * 0.7, gr).stroke({ color: 0xd8f3b5, width: 1.5 });
+      gfx.rect(cx - 2, fy - gr * 1.85, 4, gr * 0.45).fill(0xc8d2e0);
     }
-    // Durability pips above the dropped item
-    const pipR = 2;
-    const pipGap = 6;
-    const startX = cx - ((item.maxDurability - 1) * pipGap) / 2;
-    const pipY = fy - size * 1.05;
-    for (let i = 0; i < item.maxDurability; i += 1) {
-      gfx.circle(startX + i * pipGap, pipY, pipR).fill(
-        i < item.durability ? (item.kind === 'sneakers' ? 0x9ef0ff : 0xcce0ff) : 0x263248,
-      );
+    // Durability pips above sneakers and vests (ammo is shown in HUD for weapons)
+    if (item.kind === 'sneakers' || item.kind === 'vest') {
+      const pipR = 2;
+      const pipGap = 6;
+      const startX = cx - ((item.maxDurability - 1) * pipGap) / 2;
+      const pipY = fy - size * 1.05;
+      for (let i = 0; i < item.maxDurability; i += 1) {
+        gfx.circle(startX + i * pipGap, pipY, pipR).fill(
+          i < item.durability ? (item.kind === 'sneakers' ? 0x9ef0ff : 0xcce0ff) : 0x263248,
+        );
+      }
     }
   }
 }

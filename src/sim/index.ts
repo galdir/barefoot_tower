@@ -66,6 +66,7 @@ export {
 export {
   STAIR_FLOOR_DETACH_TOL,
   createElevatorDoors,
+  findNearbySpecialWeapon,
   getContextualAction,
   isJohnHiddenInTransport,
   isJohnProtected,
@@ -73,10 +74,22 @@ export {
   stepDuctTrip,
   stepElevatorDoorVisuals,
   stepElevatorTrip,
+  tryPickupSpecialWeapon,
   tryStartTransport,
 } from './transport.js';
 export {
+  computeGrenadeVelocity,
+  detonateExplosion,
+  estimateGrenadePowerForDistance,
+  isMachineGunInWorld,
+  predictGrenadeTrajectory,
+  spawnGrenade,
+  stepGrenades,
+  stepMachineGunRespawn,
+} from './weapons.js';
+export {
   NEUTRAL_INPUT,
+  type ActiveWeaponKind,
   type BloodFootprint,
   type BuildingState,
   type BulletState,
@@ -92,6 +105,7 @@ export {
   type Facing,
   type FloorState,
   type GlassPatch,
+  type GrenadeState,
   type GroundItem,
   type GroundItemKind,
   type JohnState,
@@ -105,6 +119,7 @@ export {
   type SimEvent,
   type SimState,
   type ShotHeight,
+  type SpecialWeaponKind,
   type StairFlight,
   type StairShaft,
   type SurfaceMaterial,

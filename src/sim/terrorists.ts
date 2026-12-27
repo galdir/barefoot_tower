@@ -2,7 +2,13 @@ import { raycastCorridor, segmentIntersectsAabb } from './geometry.js';
 import { isXOnGlass } from './equipment.js';
 import { DEFAULT_SIM_PARAMS, type SimParams } from './params.js';
 import { nextRandom } from './rng.js';
+import {
+  computeGrenadeVelocity,
+  estimateGrenadePowerForDistance,
+  spawnGrenade,
+} from './weapons.js';
 import type {
+  ActiveWeaponKind,
   CorridorState,
   Facing,
   FloorState,
@@ -215,6 +221,9 @@ export function createTerrorists(
     floorAssignments.push((i + startFloorOffset) % floorCount);
   }
 
+  // Pick exactly one terrorist to hold the unique machine gun
+  const machineGunCarrierIndex = Math.floor(randFloat(state, 0, total));
+
   for (let i = 0; i < total; i += 1) {
     const floorIndex = floorAssignments[i];
     const floor = state.building.floors[floorIndex];
@@ -251,6 +260,8 @@ export function createTerrorists(
         ? randFloat(state, params.terroristPauseMinSec, params.terroristPauseMaxSec)
         : 0;
     const hasVest = randFloat(state, 0, 1) < params.vestSpawnChance;
+    const isMachineGunCarrier = i === machineGunCarrierIndex;
+    const hasGrenade = !isMachineGunCarrier && randFloat(state, 0, 1) < params.terroristGrenadeChance;
 
     list.push({
       id: `t-${i + 1}`,
@@ -282,6 +293,10 @@ export function createTerrorists(
       jumpShotFired: false,
       jumpShotCooldown: 0,
       vest: hasVest ? params.vestMaxDurability : 0,
+      specialWeapon: isMachineGunCarrier ? 'machine_gun' : hasGrenade ? 'grenade' : null,
+      specialAmmo: isMachineGunCarrier ? params.machineGunMaxAmmo : hasGrenade ? 1 : 0,
+      burstRemaining: 0,
+      burstShotTimer: 0,
       deathX: clampedX,
       deathY: floor.baseY,
     });
@@ -454,9 +469,10 @@ export function hasAllyInLineOfFire(
   return checkLineOfFire(shooter, angle, terrorists, floor, targetDist, params).allyBlocked;
 }
 
-function fireTerroristPistol(
+function fireTerroristBullet(
   state: SimState,
   t: TerroristState,
+  weapon: ActiveWeaponKind,
   params: SimParams,
 ): void {
   const muzzle = getTerroristMuzzle(t, params);
@@ -481,8 +497,52 @@ function fireTerroristPistol(
     y: muzzle.y,
     angle: finalAngle,
     shotHeight,
+    weapon,
   });
-  emitNoise(state, 'pistol', t.floorIndex, muzzle.x);
+  emitNoise(state, weapon === 'machine_gun' ? 'machine_gun' : 'pistol', t.floorIndex, muzzle.x);
+}
+
+function fireTerroristPistol(
+  state: SimState,
+  t: TerroristState,
+  params: SimParams,
+): void {
+  fireTerroristBullet(state, t, 'pistol', params);
+}
+
+function fireTerroristMachineGunRound(
+  state: SimState,
+  t: TerroristState,
+  params: SimParams,
+): void {
+  if (t.specialWeapon !== 'machine_gun' || t.specialAmmo <= 0) return;
+  fireTerroristBullet(state, t, 'machine_gun', params);
+  t.specialAmmo -= 1;
+  if (t.specialAmmo <= 0) {
+    t.specialWeapon = null;
+    t.specialAmmo = 0;
+    t.burstRemaining = 0;
+    t.burstShotTimer = 0;
+    state.machineGunRespawnRemaining = params.machineGunRespawnDelaySec;
+  }
+}
+
+function throwTerroristGrenade(
+  state: SimState,
+  t: TerroristState,
+  targetDist: number,
+  params: SimParams,
+): void {
+  if (t.specialWeapon !== 'grenade' || t.specialAmmo <= 0) return;
+  const muzzle = getTerroristMuzzle(t, params);
+  const power = estimateGrenadePowerForDistance(targetDist, params);
+  const vel = computeGrenadeVelocity(t.facing, power, params);
+  spawnGrenade(state, t.id, t.floorIndex, muzzle.x, muzzle.y, vel.x, vel.y, params);
+  t.specialWeapon = null;
+  t.specialAmmo = 0;
+  t.openingShotFired = true;
+  t.windingUp = false;
+  t.fireCooldown = params.terroristPistolCooldownSec;
 }
 
 /**
@@ -717,6 +777,11 @@ export function stepTerrorists(
         resetJumpShot(t, floor.baseY);
         t.jumpShotCooldown = 0;
         t.vest = randFloat(state, 0, 1) < params.vestSpawnChance ? params.vestMaxDurability : 0;
+        const respawnGrenade = randFloat(state, 0, 1) < params.terroristGrenadeChance;
+        t.specialWeapon = respawnGrenade ? 'grenade' : null;
+        t.specialAmmo = respawnGrenade ? 1 : 0;
+        t.burstRemaining = 0;
+        t.burstShotTimer = 0;
         state.events.push({ type: 'respawn', targetId: t.id, x: t.x, y: t.y });
       }
       continue;
@@ -731,8 +796,25 @@ export function stepTerrorists(
       t.windupRemaining = 0;
       t.crouching = false;
       t.openingShotFired = false;
+      t.burstRemaining = 0;
+      t.burstShotTimer = 0;
       resetJumpShot(t, floor.baseY);
       continue;
+    }
+
+    // Finish any active machine gun burst (rounds 2 and 3 separated by 0.1 s)
+    if (t.burstRemaining > 0 && t.specialWeapon === 'machine_gun' && t.specialAmmo > 0) {
+      t.burstShotTimer = decrementTimer(t.burstShotTimer, dt);
+      if (t.burstShotTimer <= TIMER_EPS) {
+        fireTerroristMachineGunRound(state, t, params);
+        if (t.burstRemaining > 0) {
+          t.burstRemaining -= 1;
+          t.burstShotTimer = t.burstRemaining > 0 ? params.machineGunBurstShotIntervalSec : 0;
+        }
+      }
+    } else if (t.burstRemaining > 0) {
+      t.burstRemaining = 0;
+      t.burstShotTimer = 0;
     }
 
     const seesJohn = canTerroristSeeJohn(t, john, floor, params);
@@ -808,9 +890,27 @@ export function stepTerrorists(
       const aimAngle = t.facing > 0 ? 0 : Math.PI;
 
       // Elevated-platform reaction (e.g. wood or metal crates above standing shot height).
-      // Hook (issue 08): once special weapons exist, grenade carriers should prioritize
-      // throwing a grenade at an elevated target before closing in / jump-shotting.
+      // Grenade carriers prioritize throwing a grenade to flush John off the platform.
       if (johnElevated) {
+        if (
+          t.specialWeapon === 'grenade' &&
+          t.specialAmmo > 0 &&
+          targetDist <= params.terroristGrenadeMaxRange + EPS
+        ) {
+          t.vx = 0;
+          t.crouching = false;
+          if (t.windingUp) {
+            t.windupRemaining = decrementTimer(t.windupRemaining, dt);
+          }
+          const readyToThrow = t.windingUp
+            ? t.windupRemaining <= TIMER_EPS
+            : t.fireCooldown <= TIMER_EPS;
+          if (readyToThrow) {
+            throwTerroristGrenade(state, t, targetDist, params);
+          }
+          continue;
+        }
+
         t.crouching = false;
 
         if (t.jumpShotTelegraphRemaining > TIMER_EPS) {
@@ -882,18 +982,37 @@ export function stepTerrorists(
         t.vx = 0;
       }
 
-      // Initial reaction windup (0.4..0.7 s), then 0.80 s interval between strictly horizontal pistol shots
+      // Initial reaction windup (0.4..0.7 s), then 0.80 s pistol / 1.5 s MG burst / single grenade
       if (t.windingUp) {
         t.windupRemaining = decrementTimer(t.windupRemaining, dt);
       }
       const readyToFire = t.windingUp
         ? t.windupRemaining <= TIMER_EPS
         : t.fireCooldown <= TIMER_EPS;
-      if (readyToFire && !allyBlocked) {
-        fireTerroristPistol(state, t, params);
-        t.openingShotFired = true;
-        t.windingUp = false;
-        t.fireCooldown = params.terroristPistolCooldownSec;
+      if (readyToFire && t.burstRemaining === 0) {
+        if (
+          t.specialWeapon === 'grenade' &&
+          t.specialAmmo > 0 &&
+          targetDist >= params.terroristGrenadeMinRange - EPS &&
+          targetDist <= params.terroristGrenadeMaxRange + EPS
+        ) {
+          throwTerroristGrenade(state, t, targetDist, params);
+        } else if (t.specialWeapon === 'machine_gun' && t.specialAmmo > 0 && !allyBlocked) {
+          const burstCount = Math.min(params.machineGunBurstSize, t.specialAmmo);
+          fireTerroristMachineGunRound(state, t, params);
+          if (t.specialWeapon === 'machine_gun' && burstCount > 1 && t.specialAmmo > 0) {
+            t.burstRemaining = burstCount - 1;
+            t.burstShotTimer = params.machineGunBurstShotIntervalSec;
+          }
+          t.openingShotFired = true;
+          t.windingUp = false;
+          t.fireCooldown = params.machineGunTerroristBurstCooldownSec;
+        } else if (!allyBlocked) {
+          fireTerroristPistol(state, t, params);
+          t.openingShotFired = true;
+          t.windingUp = false;
+          t.fireCooldown = params.terroristPistolCooldownSec;
+        }
       }
       continue;
     }

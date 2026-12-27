@@ -294,10 +294,12 @@ export async function mountGame(root: HTMLElement): Promise<void> {
   jumpBtn.addEventListener('pointercancel', endJump);
   jumpBtn.addEventListener('lostpointercapture', endJump);
 
-  // Fire button (direct horizontal shot on touch + mouse)
+  // Fire button (direct horizontal shot on touch + mouse; drag-out cancels charged grenade)
   let firePointerId: number | null = null;
+  let fireCancelledByDrag = false;
   const resetFireVisual = () => {
     firePointerId = null;
+    fireCancelledByDrag = false;
     fireBtn.classList.remove('pressed');
     input.setFireButton(false);
   };
@@ -305,9 +307,27 @@ export async function mountGame(root: HTMLElement): Promise<void> {
   fireBtn.addEventListener('pointerdown', (e) => {
     e.preventDefault();
     firePointerId = e.pointerId;
+    fireCancelledByDrag = false;
     fireBtn.setPointerCapture(e.pointerId);
     fireBtn.classList.add('pressed');
     input.setFireButton(true);
+  });
+
+  fireBtn.addEventListener('pointermove', (e) => {
+    if (e.pointerId !== firePointerId || fireCancelledByDrag) return;
+    if (sim.john.specialWeapon !== 'grenade' || !sim.john.grenadeCharging) return;
+    const rect = fireBtn.getBoundingClientRect();
+    const pad = 10;
+    const outside =
+      e.clientX < rect.left - pad ||
+      e.clientX > rect.right + pad ||
+      e.clientY < rect.top - pad ||
+      e.clientY > rect.bottom + pad;
+    if (outside) {
+      fireCancelledByDrag = true;
+      fireBtn.classList.remove('pressed');
+      input.cancelGrenade();
+    }
   });
 
   const endFire = (e: PointerEvent) => {
@@ -318,7 +338,7 @@ export async function mountGame(root: HTMLElement): Promise<void> {
   fireBtn.addEventListener('pointercancel', endFire);
   fireBtn.addEventListener('lostpointercapture', endFire);
 
-  // Optional desktop left-click on viewport to fire horizontally (no pointer aim)
+  // Optional desktop left-click hold to fire/charge grenade; right-click cancels charged grenade
   viewportFrame.addEventListener('contextmenu', (e) => {
     e.preventDefault();
   });
@@ -327,14 +347,26 @@ export async function mountGame(root: HTMLElement): Promise<void> {
     if (e.pointerType !== 'mouse') return;
     if (e.button === 0) {
       e.preventDefault();
-      input.requestFire();
+      input.setMouseFireHeld(true);
+    } else if (e.button === 2) {
+      e.preventDefault();
+      input.cancelGrenade();
     }
   });
+
+  const endMouseFire = (e: PointerEvent) => {
+    if (e.pointerType !== 'mouse' || e.button !== 0) return;
+    input.setMouseFireHeld(false);
+  };
+  window.addEventListener('pointerup', endMouseFire);
 
   // Neutralize visuals & inputs on blur / tab hidden; reset clock baseline on resume
   const handleFocusLoss = () => {
     input.neutralize();
     sim.john.pistolBufferRemaining = 0;
+    sim.john.grenadeCharging = false;
+    sim.john.grenadeChargeElapsed = 0;
+    sim.john.grenadeChargePower = 0;
     resetJoystickVisual();
     resetFireVisual();
     resetJumpVisual();
@@ -438,7 +470,16 @@ export async function mountGame(root: HTMLElement): Promise<void> {
     hudSneakers.classList.toggle('active-sneakers', sim.john.sneakers > 0);
     hudVest.textContent = `Colete ${sim.john.vest}`;
     hudVest.classList.toggle('active-vest', sim.john.vest > 0);
-    hudAmmo.textContent = 'Pistola ∞';
+    if (sim.john.specialWeapon === 'machine_gun' && sim.john.specialAmmo > 0) {
+      hudAmmo.textContent = `Metralhadora ${sim.john.specialAmmo}`;
+      hudAmmo.dataset.weapon = 'machine_gun';
+    } else if (sim.john.specialWeapon === 'grenade' && sim.john.specialAmmo > 0) {
+      hudAmmo.textContent = `Granada ${sim.john.specialAmmo}`;
+      hudAmmo.dataset.weapon = 'grenade';
+    } else {
+      hudAmmo.textContent = 'Pistola ∞';
+      hudAmmo.dataset.weapon = 'pistol';
+    }
     hudTime.textContent = `${sim.time.toFixed(1)}s`;
 
     const selectingFloor = sim.john.elevatorTrip?.phase === 'selecting';
@@ -478,6 +519,7 @@ export async function mountGame(root: HTMLElement): Promise<void> {
     import.meta.hot.dispose(() => {
       window.cancelAnimationFrame(rafId);
       window.removeEventListener('blur', handleFocusLoss);
+      window.removeEventListener('pointerup', endMouseFire);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       document.removeEventListener('fullscreenchange', syncFullscreenLabels);
       window.removeEventListener('resize', updateLayout);

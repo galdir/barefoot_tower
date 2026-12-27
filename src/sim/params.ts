@@ -177,11 +177,58 @@ export const DEFAULT_SIM_PARAMS = {
   /** Upper boundary of terrorist torso covered by vest as fraction of current height (shots above bypass vest as headshots) */
   vestTopFraction: 0.78,
 
-  /** Duration dropped sneakers and vests remain on the ground (s) */
+  /** Duration dropped sneakers, vests, and grenades remain on the ground (s) */
   equipmentLifetimeSec: 30.0,
 
-  /** Explosion default geometry (M1 section 4, also used by simulated explosion helper) */
+  /** Special weapons parameters (M1 sections 3, 4, 5, 7) */
+  /** Initial terrorist grenade chance for the 18 non-MG terrorists (20%) */
+  terroristGrenadeChance: 0.2,
+  /** Unique machine gun magazine capacity (30 rounds = 10 bursts of 3) */
+  machineGunMaxAmmo: 30,
+  /** Rounds per machine gun burst */
+  machineGunBurstSize: 3,
+  /** Internal interval between shots inside a burst (s) */
+  machineGunBurstShotIntervalSec: 0.1,
+  /** Minimum interval between burst starts for John (s) */
+  machineGunJohnBurstCooldownSec: 0.6,
+  /** Minimum interval between burst starts for terrorists (s) */
+  machineGunTerroristBurstCooldownSec: 1.5,
+  /** Delay before an exhausted machine gun respawns on another eligible terrorist (s) */
+  machineGunRespawnDelaySec: 15.0,
+  /** Lock duration after picking up/swapping a special weapon (s) */
+  weaponPickupLockSec: 0.5,
+
+  /** Combat grenade physics & blast parameters (M1 section 4, ADR 0003) */
+  /** Fuse duration from throw to explosion (s) */
+  grenadeFuseSec: 2.0,
+  /** Quick tap threshold for medium-range throw (s) */
+  grenadeTapThresholdSec: 0.15,
+  /** Time holding fire to reach maximum throw distance (s) */
+  grenadeChargeFullSec: 1.0,
+  /** Default power for a quick tap throw (0..1) */
+  grenadeTapPower: 0.5,
+  /** Minimum and maximum horizontal throw speed (screen widths / s) */
+  grenadeMinThrowSpeedX: 0.25,
+  grenadeMaxThrowSpeedX: 0.85,
+  /** Minimum and maximum upward throw speed (screen widths / s) */
+  grenadeMinThrowSpeedY: 0.35,
+  grenadeMaxThrowSpeedY: 0.62,
+  /** Gravity applied to thrown grenades (screen widths / s^2) */
+  grenadeGravity: 1.8,
+  /** Restitution factor when bouncing off floors/ceilings */
+  grenadeBounceRestitutionY: 0.45,
+  /** Horizontal damping factor when bouncing off floors */
+  grenadeBounceFrictionX: 0.72,
+  /** Horizontal restitution when bouncing off walls/obstacles */
+  grenadeBounceRestitutionX: 0.55,
+  /** Explosion radius (20% of screen width) */
   explosionRadius: 0.2,
+  /** Maximum explosion knockback impulse (15% of screen width; halved with vest) */
+  explosionMaxImpulse: 0.15,
+  /** Minimum distance for a terrorist to consider throwing a grenade in open combat */
+  terroristGrenadeMinRange: 0.16,
+  /** Maximum distance for a terrorist to throw a grenade */
+  terroristGrenadeMaxRange: 0.75,
 } as const;
 
 export type SimParams = {

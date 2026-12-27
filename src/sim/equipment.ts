@@ -331,7 +331,16 @@ export function dropEquipmentItem(
   const clampedFloor = Math.max(0, Math.min(state.building.floorCount - 1, floorIndex));
   const floor = state.building.floors[clampedFloor];
   const safeX = snapItemToAccessibleX(x, floor, params);
-  const maxDurability = kind === 'sneakers' ? params.sneakerMaxDurability : params.vestMaxDurability;
+  const maxDurability =
+    kind === 'sneakers'
+      ? params.sneakerMaxDurability
+      : kind === 'vest'
+        ? params.vestMaxDurability
+        : kind === 'machine_gun'
+          ? params.machineGunMaxAmmo
+          : 1;
+  const lifetimeRemaining =
+    kind === 'machine_gun' ? Infinity : params.equipmentLifetimeSec;
   const item: GroundItem = {
     id: state.nextItemId++,
     kind,
@@ -340,7 +349,7 @@ export function dropEquipmentItem(
     y: floor.baseY,
     durability: Math.min(maxDurability, durability),
     maxDurability,
-    lifetimeRemaining: params.equipmentLifetimeSec,
+    lifetimeRemaining,
   };
   state.groundItems.push(item);
   state.events.push({
@@ -367,6 +376,29 @@ export function dropTerroristEquipment(
   if (terr.vest > 0) {
     dropEquipmentItem(state, 'vest', terr.floorIndex, terr.deathX - 0.03, terr.vest, params);
     terr.vest = 0;
+  }
+  if (terr.specialWeapon === 'machine_gun' && terr.specialAmmo > 0) {
+    dropEquipmentItem(
+      state,
+      'machine_gun',
+      terr.floorIndex,
+      terr.deathX,
+      terr.specialAmmo,
+      params,
+    );
+    terr.specialWeapon = null;
+    terr.specialAmmo = 0;
+    terr.burstRemaining = 0;
+    terr.burstShotTimer = 0;
+  } else if (terr.specialWeapon === 'grenade' && terr.specialAmmo > 0) {
+    dropEquipmentItem(state, 'grenade', terr.floorIndex, terr.deathX, 1, params);
+    terr.specialWeapon = null;
+    terr.specialAmmo = 0;
+  } else {
+    terr.specialWeapon = null;
+    terr.specialAmmo = 0;
+    terr.burstRemaining = 0;
+    terr.burstShotTimer = 0;
   }
   const roll = randFloat(state, 0, 1);
   if (roll < params.sneakerDropChance) {
@@ -397,8 +429,20 @@ export function dropJohnEquipment(
   if (john.vest > 0) {
     dropEquipmentItem(state, 'vest', john.floorIndex, john.deathX + 0.03, john.vest, params);
   }
+  if (john.specialWeapon === 'machine_gun' && john.specialAmmo > 0) {
+    dropEquipmentItem(state, 'machine_gun', john.floorIndex, john.deathX, john.specialAmmo, params);
+  } else if (john.specialWeapon === 'grenade' && john.specialAmmo > 0) {
+    dropEquipmentItem(state, 'grenade', john.floorIndex, john.deathX, 1, params);
+  }
   john.sneakers = 0;
   john.vest = 0;
+  john.specialWeapon = null;
+  john.specialAmmo = 0;
+  john.burstRemaining = 0;
+  john.burstShotTimer = 0;
+  john.grenadeCharging = false;
+  john.grenadeChargeElapsed = 0;
+  john.grenadeChargePower = 0;
   john.activeGlassId = null;
   john.activeGlassProtected = false;
   john.activeGlassPendingBreak = false;
@@ -768,8 +812,12 @@ export function stepGroundItems(
   const survivors: GroundItem[] = [];
 
   for (const item of groundItems) {
-    item.lifetimeRemaining = decrementTimer(item.lifetimeRemaining, dt);
-    if (item.lifetimeRemaining <= TIMER_EPS || item.durability <= 0) {
+    if (Number.isFinite(item.lifetimeRemaining)) {
+      item.lifetimeRemaining = decrementTimer(item.lifetimeRemaining, dt);
+      if (item.lifetimeRemaining <= TIMER_EPS || item.durability <= 0) {
+        continue;
+      }
+    } else if (item.durability <= 0) {
       continue;
     }
 

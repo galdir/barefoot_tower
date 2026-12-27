@@ -59,7 +59,11 @@ export interface GlassPatch {
   readonly width: number;
 }
 
-export type GroundItemKind = 'sneakers' | 'vest';
+export type SpecialWeaponKind = 'machine_gun' | 'grenade';
+
+export type ActiveWeaponKind = 'pistol' | SpecialWeaponKind;
+
+export type GroundItemKind = 'sneakers' | 'vest' | SpecialWeaponKind;
 
 export interface GroundItem {
   readonly id: number;
@@ -134,6 +138,14 @@ export interface TerroristState {
   jumpShotCooldown: number;
   /** Current vest durability (0..3); absorbs ballistic/explosive damage */
   vest: number;
+  /** Equipped special weapon, or null when only carrying the permanent pistol */
+  specialWeapon: SpecialWeaponKind | null;
+  /** Remaining ammo for special weapon (machine_gun: 1..30, grenade: 1, null: 0) */
+  specialAmmo: number;
+  /** Remaining rounds to fire in the current machine gun burst */
+  burstRemaining: number;
+  /** Time until the next round inside the current machine gun burst (s) */
+  burstShotTimer: number;
   /** Last death position for FX */
   deathX: number;
   deathY: number;
@@ -151,7 +163,19 @@ export interface BulletState {
   shotHeight: ShotHeight;
 }
 
-export type ContextualAction = 'elevator' | 'duct' | 'stair' | null;
+export interface GrenadeState {
+  readonly id: number;
+  readonly ownerId: string;
+  floorIndex: number;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  /** Remaining fuse timer before detonation (s) */
+  fuseRemaining: number;
+}
+
+export type ContextualAction = 'weapon' | 'elevator' | 'duct' | 'stair' | null;
 
 export type ElevatorTripPhase = 'selecting' | 'closing' | 'traveling' | 'arriving';
 
@@ -185,7 +209,15 @@ export interface DuctTripState {
 }
 
 export type SimEvent =
-  | { type: 'shot'; ownerId: string; x: number; y: number; angle: number; shotHeight: ShotHeight }
+  | {
+      type: 'shot';
+      ownerId: string;
+      x: number;
+      y: number;
+      angle: number;
+      shotHeight: ShotHeight;
+      weapon?: ActiveWeaponKind;
+    }
   | { type: 'absorb'; x: number; y: number; material: SurfaceMaterial }
   | {
       type: 'crate_hit';
@@ -251,6 +283,35 @@ export type SimEvent =
   | { type: 'death'; targetId: string; x: number; y: number }
   | { type: 'respawn'; targetId: string; x: number; y: number }
   | { type: 'noise'; source: NoiseSource; floorIndex: number; x: number }
+  | {
+      type: 'grenade_throw';
+      ownerId: string;
+      grenadeId: number;
+      x: number;
+      y: number;
+      vx: number;
+      vy: number;
+    }
+  | {
+      type: 'grenade_bounce';
+      grenadeId: number;
+      x: number;
+      y: number;
+    }
+  | {
+      type: 'explosion';
+      ownerId: string;
+      floorIndex: number;
+      x: number;
+      y: number;
+      radius: number;
+    }
+  | {
+      type: 'weapon_respawn';
+      targetId: string;
+      weapon: SpecialWeaponKind;
+      ammo: number;
+    }
   | { type: 'elevator_arrived'; floorIndex: number; x: number }
   | { type: 'elevator_opened'; floorIndex: number; x: number }
   | { type: 'duct_enter'; fromFloor: number; targetFloor: number; x: number }
@@ -373,6 +434,26 @@ export interface JohnState {
   pistolBufferRemaining: number;
   /** Remaining visual hit flash timer (s) */
   hitFlashRemaining: number;
+  /** Equipped special weapon, or null when only carrying the permanent pistol */
+  specialWeapon: SpecialWeaponKind | null;
+  /** Remaining ammo for special weapon (machine_gun: 1..30, grenade: 1, null: 0) */
+  specialAmmo: number;
+  /** Remaining rounds to fire in the current machine gun burst */
+  burstRemaining: number;
+  /** Time until the next round inside the current machine gun burst (s) */
+  burstShotTimer: number;
+  /** Remaining lock after picking up/swapping a special weapon (s) */
+  weaponPickupCooldownRemaining: number;
+  /** True when a swap left a weapon at this spot so the next upward press prioritizes transport */
+  preferTransportAfterSwap: boolean;
+  /** True while holding fire to charge a grenade throw */
+  grenadeCharging: boolean;
+  /** Elapsed hold duration for the current grenade charge (s) */
+  grenadeChargeElapsed: number;
+  /** Normalized charge power [0, 1] for the current grenade charge */
+  grenadeChargePower: number;
+  /** Whether fire was held on the previous simulation step */
+  fireWasHeld: boolean;
   /** Equipped sneaker durability (0..3 glass crossings) */
   sneakers: number;
   /** Equipped vest durability (0..3 ballistic/explosive damage points) */
@@ -410,6 +491,10 @@ export interface PlayerInput {
   jump: boolean;
   /** True on tick when firing horizontally */
   fire?: boolean;
+  /** True while the fire button/key is held down (used to charge grenade throws) */
+  fireHeld?: boolean;
+  /** True when cancelling a charged grenade without spending it (right-click or drag-out) */
+  cancelGrenade?: boolean;
   /** 0-based destination floor selected from the elevator UI */
   selectElevatorFloor?: number | null;
   /** True when explicitly closing/cancelling the elevator selector */
@@ -431,6 +516,9 @@ export interface SimState {
   time: number;
   nextBulletId: number;
   nextItemId: number;
+  nextGrenadeId: number;
+  /** Remaining delay before an exhausted machine gun respawns on an eligible terrorist (0 when active/on ground) */
+  machineGunRespawnRemaining: number;
   john: JohnState;
   terrorists: TerroristState[];
   camera: CameraState;
@@ -438,6 +526,7 @@ export interface SimState {
   elevatorDoors: ElevatorDoorVisual[];
   corridor: CorridorState;
   bullets: BulletState[];
+  grenades: GrenadeState[];
   groundItems: GroundItem[];
   footprints: BloodFootprint[];
   pendingNoises: NoiseEvent[];

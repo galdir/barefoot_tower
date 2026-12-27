@@ -7,7 +7,9 @@ export interface InputController {
   setJoystickVector(x: number, y: number): void;
   setJumpButton(pressed: boolean): void;
   setFireButton(pressed: boolean): void;
+  setMouseFireHeld(pressed: boolean): void;
   requestFire(): void;
+  cancelGrenade(): void;
   selectElevatorFloor(floorIndex: number): void;
   cancelTransport(): void;
   dispose(): void;
@@ -24,7 +26,9 @@ export function createInputController(): InputController {
   let joystickY = 0;
   let touchJumpHeld = false;
   let touchFireHeld = false;
+  let mouseFireHeld = false;
   let pendingFire = false;
+  let pendingCancelGrenade = false;
   let pendingElevatorFloor: number | null = null;
   let pendingCancelTransport = false;
 
@@ -110,7 +114,9 @@ export function createInputController(): InputController {
     joystickY = 0;
     touchJumpHeld = false;
     touchFireHeld = false;
+    mouseFireHeld = false;
     pendingFire = false;
+    pendingCancelGrenade = true;
     pendingElevatorFloor = null;
     pendingCancelTransport = false;
   };
@@ -132,10 +138,13 @@ export function createInputController(): InputController {
       const keyboardY = (upHeld ? 1 : 0) - (downHeld ? 1 : 0);
       const moveX = Math.abs(joystickX) > 0.01 ? joystickX : keyboardX;
       const moveY = Math.abs(joystickY) > 0.01 ? joystickY : keyboardY;
-      const fire = pendingFire || keyFireHeld || touchFireHeld;
+      const fireHeld = keyFireHeld || touchFireHeld || mouseFireHeld;
+      const fire = pendingFire || fireHeld;
+      const cancelGrenade = pendingCancelGrenade;
       const selectElevatorFloor = pendingElevatorFloor;
       const cancelTransport = pendingCancelTransport;
       pendingFire = false;
+      pendingCancelGrenade = false;
       pendingElevatorFloor = null;
       pendingCancelTransport = false;
       return {
@@ -143,6 +152,8 @@ export function createInputController(): InputController {
         moveY: Math.max(-1, Math.min(1, moveY)),
         jump: keyJumpHeld || touchJumpHeld,
         fire,
+        fireHeld,
+        cancelGrenade,
         selectElevatorFloor,
         cancelTransport,
       };
@@ -164,8 +175,20 @@ export function createInputController(): InputController {
         pendingFire = true;
       }
     },
+    setMouseFireHeld(pressed: boolean) {
+      mouseFireHeld = pressed;
+      if (pressed) {
+        pendingFire = true;
+      }
+    },
     requestFire() {
       pendingFire = true;
+    },
+    cancelGrenade() {
+      touchFireHeld = false;
+      mouseFireHeld = false;
+      pendingFire = false;
+      pendingCancelGrenade = true;
     },
     selectElevatorFloor(floorIndex: number) {
       pendingElevatorFloor = floorIndex;

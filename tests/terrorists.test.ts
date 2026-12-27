@@ -25,6 +25,10 @@ function placeTerrorist(
   t.y = floorIndex * DEFAULT_SIM_PARAMS.floorHeight;
   t.x = x;
   t.facing = facing;
+  t.specialWeapon = null;
+  t.specialAmmo = 0;
+  t.burstRemaining = 0;
+  t.burstShotTimer = 0;
   if (overrides.patrolMinX !== undefined) t.patrolMinX = overrides.patrolMinX;
   if (overrides.patrolMaxX !== undefined) t.patrolMaxX = overrides.patrolMaxX;
   if (overrides.pauseRemaining !== undefined) t.pauseRemaining = overrides.pauseRemaining;
@@ -308,6 +312,10 @@ describe('Terroristas e combate contra IA — combate, fogo amigo e reposições
     shooter.patrolMaxX = 3.9;
     shooter.mode = 'patrol';
     shooter.pauseRemaining = 0;
+    shooter.specialWeapon = null;
+    shooter.specialAmmo = 0;
+    ally.specialWeapon = null;
+    ally.specialAmmo = 0;
 
     // Move ally far away first to test windup and cooldown cleanly
     (ally as { floorIndex: number }).floorIndex = 1;

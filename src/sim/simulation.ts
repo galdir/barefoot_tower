@@ -29,14 +29,22 @@ import {
 import {
   STAIR_FLOOR_DETACH_TOL,
   createElevatorDoors,
+  findNearbySpecialWeapon,
   getContextualAction,
   isJohnHiddenInTransport,
   isJohnProtected,
   stepDuctTrip,
   stepElevatorDoorVisuals,
   stepElevatorTrip,
+  tryPickupSpecialWeapon,
   tryStartTransport,
 } from './transport.js';
+import {
+  computeGrenadeVelocity,
+  spawnGrenade,
+  stepGrenades,
+  stepMachineGunRespawn,
+} from './weapons.js';
 import type {
   BuildingState,
   BulletState,
@@ -146,6 +154,8 @@ export function createSimulation(seed: number, options?: SimulationOptions): Sim
     time: 0,
     nextBulletId: 1,
     nextItemId: 1,
+    nextGrenadeId: 1,
+    machineGunRespawnRemaining: 0,
     john: {
       x: spawnX,
       y: spawnY,
@@ -173,6 +183,16 @@ export function createSimulation(seed: number, options?: SimulationOptions): Sim
       pistolCooldown: 0,
       pistolBufferRemaining: 0,
       hitFlashRemaining: 0,
+      specialWeapon: null,
+      specialAmmo: 0,
+      burstRemaining: 0,
+      burstShotTimer: 0,
+      weaponPickupCooldownRemaining: 0,
+      preferTransportAfterSwap: false,
+      grenadeCharging: false,
+      grenadeChargeElapsed: 0,
+      grenadeChargePower: 0,
+      fireWasHeld: false,
       sneakers: Math.max(0, Math.min(params.sneakerMaxDurability, Math.floor(options?.initialSneakers ?? 0))),
       vest: Math.max(0, Math.min(params.vestMaxDurability, Math.floor(options?.initialVest ?? 0))),
       activeGlassId: null,
@@ -193,6 +213,7 @@ export function createSimulation(seed: number, options?: SimulationOptions): Sim
     elevatorDoors: createElevatorDoors(building.floorCount),
     corridor: corridorForFloor(spawnFloor),
     bullets: [],
+    grenades: [],
     groundItems: [],
     footprints: [],
     pendingNoises: [],
@@ -277,6 +298,7 @@ export function stepSimulation(
   john.pistolBufferRemaining = decrementTimer(john.pistolBufferRemaining, dt);
   john.spawnProtectionRemaining = decrementTimer(john.spawnProtectionRemaining, dt);
   john.transportCooldownRemaining = decrementTimer(john.transportCooldownRemaining, dt);
+  john.weaponPickupCooldownRemaining = decrementTimer(john.weaponPickupCooldownRemaining, dt);
   john.hitFlashRemaining = decrementTimer(john.hitFlashRemaining, dt);
   john.jumpBufferRemaining = decrementTimer(john.jumpBufferRemaining, dt);
   john.coyoteTimeRemaining = decrementTimer(john.coyoteTimeRemaining, dt);
@@ -294,6 +316,12 @@ export function stepSimulation(
     john.ductTrip = null;
     john.contextualAction = null;
     john.pistolBufferRemaining = 0;
+    john.burstRemaining = 0;
+    john.burstShotTimer = 0;
+    john.grenadeCharging = false;
+    john.grenadeChargeElapsed = 0;
+    john.grenadeChargePower = 0;
+    john.fireWasHeld = false;
     john.jumpBufferRemaining = 0;
     john.coyoteTimeRemaining = 0;
     john.jumpWasHeld = input.jump;
@@ -309,6 +337,10 @@ export function stepSimulation(
       transportHandled = stepElevatorTrip(state, input, dt, params);
     } else if (john.ductTrip) {
       transportHandled = stepDuctTrip(state, input, dt, params);
+    } else if (!john.onStairId && tryPickupSpecialWeapon(state, input, params)) {
+      // Weapon pickup handled on this strict upward press; do not also enter transport/stair
+      transportHandled = true;
+      john.jumpWasHeld = input.jump;
     } else if (!john.onStairId && tryStartTransport(state, input, params)) {
       transportHandled = true;
     }
@@ -577,18 +609,80 @@ export function stepSimulation(
       state.corridor = corridorForFloor(building.floors[john.floorIndex]);
     }
 
-    // 5. Horizontal pistol fire (never reduces walk speed; available standing, crouched, airborne, and on stairs; disabled during travel)
+    // 5. Horizontal weapons (pistol / machine gun burst / charged grenade throw)
     const inBlockedTransport =
       Boolean(john.ductTrip) || (john.elevatorTrip !== null && john.elevatorTrip.phase !== 'selecting');
+    const fireHeldNow = Boolean(input.fireHeld ?? input.fire);
     if (inBlockedTransport) {
       john.pistolBufferRemaining = 0;
+      john.burstRemaining = 0;
+      john.burstShotTimer = 0;
+      john.grenadeCharging = false;
+      john.grenadeChargeElapsed = 0;
+      john.grenadeChargePower = 0;
     } else {
-      if (input.fire) {
-        john.pistolBufferRemaining = params.pistolBufferSec;
+      // Advance any active machine gun burst (rounds 2 and 3 separated by 0.1 s)
+      if (john.burstRemaining > 0 && john.specialWeapon === 'machine_gun' && john.specialAmmo > 0) {
+        john.burstShotTimer = decrementTimer(john.burstShotTimer, dt);
+        if (john.burstShotTimer <= TIMER_EPS) {
+          fireJohnMachineGunRound(state, params);
+          if (john.burstRemaining > 0) {
+            john.burstRemaining -= 1;
+            john.burstShotTimer = john.burstRemaining > 0 ? params.machineGunBurstShotIntervalSec : 0;
+          }
+        }
+      } else if (john.burstRemaining > 0) {
+        john.burstRemaining = 0;
+        john.burstShotTimer = 0;
       }
-      if (john.pistolBufferRemaining > TIMER_EPS && john.pistolCooldown <= TIMER_EPS) {
-        tryFirePistol(state, params);
+
+      if (john.specialWeapon === 'grenade' && john.specialAmmo > 0) {
+        john.pistolBufferRemaining = 0;
+        if (input.cancelGrenade) {
+          john.grenadeCharging = false;
+          john.grenadeChargeElapsed = 0;
+          john.grenadeChargePower = 0;
+        } else if (fireHeldNow) {
+          if (!john.grenadeCharging) {
+            if (!john.fireWasHeld || input.fire) {
+              john.grenadeCharging = true;
+              john.grenadeChargeElapsed = dt;
+              john.grenadeChargePower = Math.min(1, john.grenadeChargeElapsed / params.grenadeChargeFullSec);
+            }
+          } else {
+            john.grenadeChargeElapsed += dt;
+            john.grenadeChargePower = Math.min(1, john.grenadeChargeElapsed / params.grenadeChargeFullSec);
+          }
+        } else if (john.grenadeCharging) {
+          // Released fire button: quick tap => medium range, hold => charged power
+          const isQuickTap = john.grenadeChargeElapsed <= params.grenadeTapThresholdSec + TIMER_EPS;
+          const power = isQuickTap ? params.grenadeTapPower : john.grenadeChargePower;
+          throwJohnGrenade(state, power, params);
+        }
+      } else {
+        john.grenadeCharging = false;
+        john.grenadeChargeElapsed = 0;
+        john.grenadeChargePower = 0;
+        if (input.fire) {
+          john.pistolBufferRemaining = params.pistolBufferSec;
+        }
+        if (
+          john.pistolBufferRemaining > TIMER_EPS &&
+          john.pistolCooldown <= TIMER_EPS &&
+          john.burstRemaining === 0
+        ) {
+          if (john.specialWeapon === 'machine_gun' && john.specialAmmo > 0) {
+            startJohnMachineGunBurst(state, params);
+          } else {
+            tryFirePistol(state, params);
+          }
+        }
       }
+    }
+    john.fireWasHeld = fireHeldNow;
+
+    if (john.preferTransportAfterSwap && !findNearbySpecialWeapon(state, params)) {
+      john.preferTransportAfterSwap = false;
     }
 
     john.contextualAction = getContextualAction(state, params);
@@ -600,6 +694,9 @@ export function stepSimulation(
   // 6. Advance active projectiles first (allows simultaneous deaths & posthumous kills)
   stepBullets(state, dt, params);
 
+  // 6a. Advance live grenades (bounces, 2 s fuse, explosions)
+  stepGrenades(state, dt, params);
+
   // 6b. Advance glass contact, footprints, and ground items
   stepGlassAndFootprints(state, dt, params);
   if (isJohnSlowedByGlass(state, params) && !john.crouching) {
@@ -609,6 +706,9 @@ export function stepSimulation(
 
   // 6c. Advance terrorists (patrol, perception, hearing, combat, and respawns)
   stepTerrorists(state, dt, params);
+
+  // 6d. Advance unique machine gun respawn timer (15 s after exhaustion)
+  stepMachineGunRespawn(state, dt, params);
 
   // 7. Smooth camera with directional lookahead (X) and 3-floor vertical centering (Y)
   const targetLookAhead =
@@ -674,6 +774,16 @@ function respawnJohn(state: SimState, params: SimParams): void {
   john.pistolCooldown = 0;
   john.pistolBufferRemaining = 0;
   john.hitFlashRemaining = 0;
+  john.specialWeapon = null;
+  john.specialAmmo = 0;
+  john.burstRemaining = 0;
+  john.burstShotTimer = 0;
+  john.weaponPickupCooldownRemaining = 0;
+  john.preferTransportAfterSwap = false;
+  john.grenadeCharging = false;
+  john.grenadeChargeElapsed = 0;
+  john.grenadeChargePower = 0;
+  john.fireWasHeld = false;
   john.sneakers = 0;
   john.vest = 0;
   john.activeGlassId = null;
@@ -713,8 +823,89 @@ function tryFirePistol(state: SimState, params: SimParams): void {
     shotHeight,
   };
   state.bullets.push(bullet);
-  state.events.push({ type: 'shot', ownerId: 'john', x: muzzleX, y: muzzleY, angle, shotHeight });
+  state.events.push({
+    type: 'shot',
+    ownerId: 'john',
+    x: muzzleX,
+    y: muzzleY,
+    angle,
+    shotHeight,
+    weapon: 'pistol',
+  });
   emitNoise(state, 'pistol', john.floorIndex, muzzleX);
+}
+
+function fireJohnMachineGunRound(state: SimState, params: SimParams): void {
+  const { john } = state;
+  if (!john.alive || john.specialWeapon !== 'machine_gun' || john.specialAmmo <= 0) return;
+
+  const dx = john.facing;
+  const angle = dx > 0 ? 0 : Math.PI;
+  const shotHeight = john.crouching ? 'low' : 'high';
+  const muzzle = getMuzzlePosition(john, params);
+
+  john.spawnProtectionRemaining = 0;
+  state.bullets.push({
+    id: state.nextBulletId++,
+    ownerId: 'john',
+    x: muzzle.x,
+    y: muzzle.y,
+    vx: dx * params.bulletSpeed,
+    vy: 0,
+    remainingRange: params.bulletMaxRange,
+    shotHeight,
+  });
+  state.events.push({
+    type: 'shot',
+    ownerId: 'john',
+    x: muzzle.x,
+    y: muzzle.y,
+    angle,
+    shotHeight,
+    weapon: 'machine_gun',
+  });
+  emitNoise(state, 'machine_gun', john.floorIndex, muzzle.x);
+
+  john.specialAmmo -= 1;
+  if (john.specialAmmo <= 0) {
+    john.specialWeapon = null;
+    john.specialAmmo = 0;
+    john.burstRemaining = 0;
+    john.burstShotTimer = 0;
+    state.machineGunRespawnRemaining = params.machineGunRespawnDelaySec;
+  }
+}
+
+function startJohnMachineGunBurst(state: SimState, params: SimParams): void {
+  const { john } = state;
+  if (!john.alive || john.specialWeapon !== 'machine_gun' || john.specialAmmo <= 0) return;
+  if (john.pistolCooldown > TIMER_EPS || john.burstRemaining > 0) return;
+
+  john.pistolCooldown = params.machineGunJohnBurstCooldownSec;
+  john.pistolBufferRemaining = 0;
+
+  const burstCount = Math.min(params.machineGunBurstSize, john.specialAmmo);
+  fireJohnMachineGunRound(state, params);
+  if (john.specialWeapon === 'machine_gun' && burstCount > 1 && john.specialAmmo > 0) {
+    john.burstRemaining = burstCount - 1;
+    john.burstShotTimer = params.machineGunBurstShotIntervalSec;
+  }
+}
+
+function throwJohnGrenade(state: SimState, power: number, params: SimParams): void {
+  const { john } = state;
+  if (!john.alive || john.specialWeapon !== 'grenade' || john.specialAmmo <= 0) return;
+
+  const muzzle = getMuzzlePosition(john, params);
+  const vel = computeGrenadeVelocity(john.facing, power, params);
+  john.spawnProtectionRemaining = 0;
+  john.specialWeapon = null;
+  john.specialAmmo = 0;
+  john.grenadeCharging = false;
+  john.grenadeChargeElapsed = 0;
+  john.grenadeChargePower = 0;
+  john.pistolBufferRemaining = 0;
+  spawnGrenade(state, 'john', john.floorIndex, muzzle.x, muzzle.y, vel.x, vel.y, params);
 }
 
 function stepBullets(state: SimState, dt: number, params: SimParams): void {
@@ -891,6 +1082,8 @@ function stepBullets(state: SimState, dt: number, params: SimParams): void {
       terr.alive = false;
       terr.vx = 0;
       terr.windingUp = false;
+      terr.burstRemaining = 0;
+      terr.burstShotTimer = 0;
       resetJumpShot(terr, terr.y);
       terr.respawnRemaining = params.terroristRespawnDelaySec;
       terr.deathX = terr.x;

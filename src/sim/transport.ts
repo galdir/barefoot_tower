@@ -1,12 +1,15 @@
 import { getStairAccessXAtFloor } from './building.js';
+import { dropEquipmentItem } from './equipment.js';
 import { DEFAULT_SIM_PARAMS, type SimParams } from './params.js';
 import { TIMER_EPS, corridorForFloor, decrementTimer, emitNoise } from './terrorists.js';
 import type {
   ContextualAction,
   ElevatorDoorVisual,
+  GroundItem,
   JohnState,
   PlayerInput,
   SimState,
+  SpecialWeaponKind,
 } from './types.js';
 
 export const STAIR_FLOOR_DETACH_TOL = 0.05;
@@ -63,8 +66,37 @@ export function createElevatorDoors(floorCount: number): ElevatorDoorVisual[] {
 }
 
 /**
+ * Finds the nearest special weapon (`machine_gun` or `grenade`) on John's floor
+ * within manual pickup range.
+ */
+export function findNearbySpecialWeapon(
+  state: SimState,
+  params: SimParams = DEFAULT_SIM_PARAMS,
+): GroundItem | null {
+  const { john, groundItems } = state;
+  if (!john.alive || john.elevatorTrip || john.ductTrip) return null;
+  const pickupHalfW = params.johnWidth * 0.95;
+  let best: GroundItem | null = null;
+  let bestDist = Infinity;
+
+  for (const item of groundItems) {
+    if (item.kind !== 'machine_gun' && item.kind !== 'grenade') continue;
+    if (item.durability <= 0) continue;
+    if (item.floorIndex !== john.floorIndex) continue;
+    const dx = Math.abs(john.x - item.x);
+    const dy = Math.abs(john.y - item.y);
+    if (dx <= pickupHalfW && dy <= params.johnHeight * 0.95 && dx < bestDist) {
+      bestDist = dx;
+      best = item;
+    }
+  }
+  return best;
+}
+
+/**
  * Computes which contextual action an upward command would execute at John's current position.
- * Priority (spec §7): elevator/duct (when not on transport cooldown), then stair.
+ * Priority (spec §7): special weapon pickup (unless locked or after a swap over transport),
+ * then elevator/duct (when not on transport cooldown), then stair.
  */
 export function getContextualAction(
   state: SimState,
@@ -81,6 +113,15 @@ export function getContextualAction(
 
   const alignedWithFloor = Math.abs(john.y - floor.baseY) <= STAIR_FLOOR_DETACH_TOL;
   if (!alignedWithFloor) return null;
+
+  const nearbyWeapon = findNearbySpecialWeapon(state, params);
+  const canPickupWeapon =
+    nearbyWeapon !== null &&
+    john.weaponPickupCooldownRemaining <= TIMER_EPS &&
+    !john.preferTransportAfterSwap;
+  if (canPickupWeapon) {
+    return 'weapon';
+  }
 
   const canUseTransport = john.transportCooldownRemaining <= TIMER_EPS;
   if (canUseTransport) {
@@ -104,7 +145,72 @@ export function getContextualAction(
     }
   }
 
+  // Fallback: if no transport/stair is present here, still allow weapon pickup once lock expires
+  if (nearbyWeapon !== null && john.weaponPickupCooldownRemaining <= TIMER_EPS) {
+    return 'weapon';
+  }
+
   return null;
+}
+
+/**
+ * Attempts to manually pick up (or swap) a nearby special weapon on a strict upward command.
+ * Drops the previous special weapon on the floor (preserving remaining ammo).
+ * Applies a 0.5 s pickup lock and flags `preferTransportAfterSwap` so a follow-up upward
+ * command at the same spot prioritizes elevator/duct/stair.
+ */
+export function tryPickupSpecialWeapon(
+  state: SimState,
+  input: PlayerInput,
+  params: SimParams = DEFAULT_SIM_PARAMS,
+): boolean {
+  const { john } = state;
+  if (!john.alive || john.onStairId || john.elevatorTrip || john.ductTrip) return false;
+  if (!isStrictUpwardInput(input, params)) return false;
+  if (john.weaponPickupCooldownRemaining > TIMER_EPS) return false;
+
+  const action = getContextualAction(state, params);
+  if (action !== 'weapon') return false;
+
+  const item = findNearbySpecialWeapon(state, params);
+  if (!item) return false;
+
+  const idx = state.groundItems.indexOf(item);
+  if (idx === -1) return false;
+  state.groundItems.splice(idx, 1);
+
+  const hadSpecial = john.specialWeapon !== null && john.specialAmmo > 0;
+  const prevWeapon = john.specialWeapon;
+  const prevAmmo = john.specialAmmo;
+
+  // Equip the new special weapon
+  const newKind = item.kind as SpecialWeaponKind;
+  john.specialWeapon = newKind;
+  john.specialAmmo = item.durability;
+  john.burstRemaining = 0;
+  john.burstShotTimer = 0;
+  john.grenadeCharging = false;
+  john.grenadeChargeElapsed = 0;
+  john.grenadeChargePower = 0;
+  john.spawnProtectionRemaining = 0;
+  john.weaponPickupCooldownRemaining = params.weaponPickupLockSec;
+
+  // Drop the previous special weapon on the floor if swapping
+  if (hadSpecial && prevWeapon) {
+    dropEquipmentItem(state, prevWeapon, john.floorIndex, item.x, prevAmmo, params);
+    john.preferTransportAfterSwap = true;
+  } else {
+    john.preferTransportAfterSwap = false;
+  }
+
+  state.events.push({
+    type: 'item_pickup',
+    targetId: 'john',
+    itemId: item.id,
+    kind: newKind,
+    durability: item.durability,
+  });
+  return true;
 }
 
 /**
@@ -152,6 +258,7 @@ export function tryStartTransport(
   if (!floor) return false;
 
   if (action === 'elevator') {
+    john.preferTransportAfterSwap = false;
     john.x = floor.elevator.x;
     john.y = floor.baseY;
     john.vx = 0;
@@ -170,6 +277,7 @@ export function tryStartTransport(
   }
 
   if (action === 'duct') {
+    john.preferTransportAfterSwap = false;
     const duct = floor.duct;
     john.x = duct.x;
     john.y = floor.baseY;
