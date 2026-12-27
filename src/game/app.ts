@@ -334,6 +334,7 @@ export async function mountGame(root: HTMLElement): Promise<void> {
   // Neutralize visuals & inputs on blur / tab hidden; reset clock baseline on resume
   const handleFocusLoss = () => {
     input.neutralize();
+    sim.john.pistolBufferRemaining = 0;
     resetJoystickVisual();
     resetFireVisual();
     resetJumpVisual();

@@ -78,7 +78,7 @@ describe('Pistola horizontal, agachar e cobertura (ADR 0003)', () => {
     expect(state.john.hp).toBe(3);
   });
 
-  it('respeita o intervalo mínimo de 0,5 s, permite atirar andando e no ar durante o salto', () => {
+  it('respeita o intervalo mínimo de 0,30 s, permite atirar andando e no ar durante o salto', () => {
     const state = createSimulation(10, {
       ...DEFAULT_SIM_PARAMS,
       spawnX: 0.5,
@@ -103,17 +103,87 @@ describe('Pistola horizontal, agachar e cobertura (ADR 0003)', () => {
     );
     expect(state.bullets[0].vy).toBe(0);
     expect(state.john.spawnProtectionRemaining).toBe(0);
-    expect(state.john.pistolCooldown).toBeCloseTo(0.5, 5);
+    expect(state.john.pistolCooldown).toBeCloseTo(0.3, 5);
     expect(state.john.x).toBeGreaterThan(startX);
 
-    // Trying to fire at tick +29 (0.4833 s) is ignored
-    stepTicks(state, 28);
+    // After 16 idle ticks + 1 fire tick (total 17 ticks = 0.2833 s < 0.30 s), still on cooldown (buffered)
+    stepTicks(state, 16);
     stepSimulation(state, { moveX: 0, jump: false, fire: true }, DEFAULT_SIM_PARAMS);
     expect(state.bullets).toHaveLength(1);
 
-    // At tick +30 (0.5 s exactly) firing works again
-    stepSimulation(state, { moveX: 0, jump: false, fire: true }, DEFAULT_SIM_PARAMS);
+    // On tick +18 (0.30 s exactly), cooldown reaches 0 and buffered shot fires automatically
+    stepSimulation(state, { moveX: 0, jump: false, fire: false }, DEFAULT_SIM_PARAMS);
     expect(state.bullets).toHaveLength(2);
+  });
+
+  it('enfileira disparo no shot buffer de 0,08 s e descarta intenção ao morrer ou entrar em transporte', () => {
+    const state = createSimulation(11, {
+      ...DEFAULT_SIM_PARAMS,
+      spawnX: 0.5,
+      obstacles: [],
+      terroristCount: 0,
+    });
+    expect(DEFAULT_SIM_PARAMS.pistolBufferSec).toBe(0.08);
+
+    // Fire shot #1 (cooldown = 0.30 s = 18 ticks)
+    stepSimulation(state, { moveX: 0, jump: false, fire: true }, DEFAULT_SIM_PARAMS);
+    expect(state.bullets).toHaveLength(1);
+
+    // Wait 14 ticks (remaining = 4/60 = 0.0667 s <= 0.08 s buffer)
+    stepTicks(state, 13);
+    stepSimulation(state, { moveX: 0, jump: false, fire: true }, DEFAULT_SIM_PARAMS);
+    expect(state.bullets).toHaveLength(1);
+    expect(state.john.pistolBufferRemaining).toBeCloseTo(DEFAULT_SIM_PARAMS.pistolBufferSec, 5);
+
+    // Release fire and step until cooldown reaches 0: shot #2 fires automatically!
+    stepTicks(state, 4, { moveX: 0, jump: false, fire: false });
+    expect(state.bullets).toHaveLength(2);
+    expect(state.john.pistolBufferRemaining).toBe(0);
+
+    // Outside buffer window (remaining = 0.20 s > 0.08 s): queued input expires before cooldown finishes
+    stepTicks(state, 5, { moveX: 0, jump: false, fire: false });
+    stepSimulation(state, { moveX: 0, jump: false, fire: true }, DEFAULT_SIM_PARAMS);
+    stepTicks(state, 15, { moveX: 0, jump: false, fire: false });
+    expect(state.bullets).toHaveLength(2);
+
+    // Discard on death: fire, buffer near end, kill John => buffer cleared
+    stepSimulation(state, { moveX: 0, jump: false, fire: true }, DEFAULT_SIM_PARAMS);
+    expect(state.bullets).toHaveLength(3);
+    stepTicks(state, 14);
+    stepSimulation(state, { moveX: 0, jump: false, fire: true }, DEFAULT_SIM_PARAMS);
+    expect(state.john.pistolBufferRemaining).toBeGreaterThan(0);
+    state.john.hp = 1;
+    state.john.spawnProtectionRemaining = 0;
+    state.bullets.push({
+      id: state.nextBulletId++,
+      ownerId: 'enemy',
+      x: state.john.x - 0.01,
+      y: DEFAULT_SIM_PARAMS.johnHeight * DEFAULT_SIM_PARAMS.muzzleHeightFraction,
+      vx: DEFAULT_SIM_PARAMS.bulletSpeed,
+      vy: 0,
+      remainingRange: 1.0,
+      shotHeight: 'high',
+    });
+    stepSimulation(state, { moveX: 0, jump: false, fire: false }, DEFAULT_SIM_PARAMS);
+    expect(state.john.alive).toBe(false);
+    expect(state.john.pistolBufferRemaining).toBe(0);
+
+    // Discard on blocked transport (duct entry)
+    const ductSim = createSimulation(13, {
+      ...DEFAULT_SIM_PARAMS,
+      spawnFloor: 0,
+      spawnX: DEFAULT_SIM_PARAMS.ductLeftX,
+      obstacles: [],
+      terroristCount: 0,
+    });
+    stepSimulation(ductSim, { moveX: 0, jump: false, fire: true }, DEFAULT_SIM_PARAMS);
+    expect(ductSim.bullets).toHaveLength(1);
+    stepTicks(ductSim, 14);
+    stepSimulation(ductSim, { moveX: 0, jump: false, fire: true }, DEFAULT_SIM_PARAMS);
+    expect(ductSim.john.pistolBufferRemaining).toBeGreaterThan(0);
+    stepSimulation(ductSim, { moveX: 0, moveY: 1, jump: false, fire: false }, DEFAULT_SIM_PARAMS);
+    expect(ductSim.john.ductTrip).not.toBeNull();
+    expect(ductSim.john.pistolBufferRemaining).toBe(0);
   });
 
   it('agacha imóvel no lugar, levanta imediatamente ao soltar, dispara tiro baixo e desvia de tiro alto no aberto', () => {

@@ -214,6 +214,7 @@ describe('Terroristas e combate contra IA — percepção, perseguição e audi�
     stepSimulation(sim, { moveX: 0, jump: false }, DEFAULT_SIM_PARAMS);
     expect(t.mode).toBe('investigate');
     expect(t.lastKnownX).toBeCloseTo(1.0, 2);
+    expect(t.vx).toBeCloseTo(DEFAULT_SIM_PARAMS.maxWalkSpeed, 5);
 
     // Walk until reaching lastKnownX (~0.5 m at 0.5 m/s = 60 ticks)
     stepTicks(sim, 60);
@@ -291,7 +292,7 @@ describe('Terroristas e combate contra IA — percepção, perseguição e audi�
 });
 
 describe('Terroristas e combate contra IA — combate, fogo amigo e reposições', () => {
-  it('prepara o disparo por 0,4 a 0,8 s, dispara a cada 1,2 s estritamente na horizontal e evita aliado na linha direta', () => {
+  it('prepara o disparo por 0,4 a 0,7 s, dispara a cada 0,80 s estritamente na horizontal e evita aliado na linha direta', () => {
     const sim = createSimulation(303, {
       spawnFloor: 0,
       spawnX: 1.0,
@@ -330,15 +331,15 @@ describe('Terroristas e combate contra IA — combate, fogo amigo e reposições
     }
 
     expect(shotTicks.length).toBeGreaterThanOrEqual(2);
-    // First shot windup must be within [0.4, 0.8] s (24..48 ticks)
+    // First shot windup must be within [0.4, 0.7] s (24..42 ticks)
     const firstShotSec = shotTicks[0] * DEFAULT_SIM_PARAMS.fixedDt;
     expect(firstShotSec).toBeGreaterThanOrEqual(0.4 - 1e-6);
-    expect(firstShotSec).toBeLessThanOrEqual(0.8 + 0.02);
+    expect(firstShotSec).toBeLessThanOrEqual(0.7 + 0.02);
 
-    // Second shot interval must be ~1.2 s (72 ticks)
+    // Second shot interval must be ~0.80 s (48 ticks)
     const intervalSec = (shotTicks[1] - shotTicks[0]) * DEFAULT_SIM_PARAMS.fixedDt;
-    expect(intervalSec).toBeGreaterThanOrEqual(1.2 - 0.02);
-    expect(intervalSec).toBeLessThanOrEqual(1.2 + 0.04);
+    expect(intervalSec).toBeGreaterThanOrEqual(0.8 - 0.02);
+    expect(intervalSec).toBeLessThanOrEqual(0.8 + 0.04);
 
     // All terrorist shots are strictly horizontal (0° vertical deviation)
     for (const a of shotAngles) {
@@ -361,6 +362,96 @@ describe('Terroristas e combate contra IA — combate, fogo amigo e reposições
       }
     }
     expect(firedWhileBlocked).toBe(false);
+  });
+
+  it('para para atirar dentro de 0,35 tela com linha limpa e avança a 100% se longe ou com aliado/obstáculo bloqueando', () => {
+    expect(DEFAULT_SIM_PARAMS.terroristEngageDistance).toBe(0.35);
+
+    const sim = createSimulation(312, {
+      spawnFloor: 0,
+      spawnX: 1.0,
+      terroristCount: 2,
+      obstacles: [
+        { id: 'desk-1', kind: 'desk', material: 'wood', x: 1.15, y: 0, width: DEFAULT_SIM_PARAMS.deskWidth, height: DEFAULT_SIM_PARAMS.deskHeight },
+      ],
+    });
+    const [shooter, ally] = sim.terrorists;
+    // Keep ally out of the way initially
+    placeTerrorist(ally, 1, 3.0, 1, { pauseRemaining: 10 });
+    sim.john.spawnProtectionRemaining = 0;
+    sim.john.hp = 100;
+    sim.john.maxHp = 100;
+
+    // 1. John inside 0.35 screen width with clear line of sight => plants feet (vx = 0)
+    placeTerrorist(shooter, 0, 0.7, 1, {
+      patrolMinX: 0.1,
+      patrolMaxX: 3.9,
+      pauseRemaining: 0,
+      mode: 'chase',
+    });
+    shooter.windingUp = true;
+    shooter.windupRemaining = 0.5;
+    stepSimulation(sim, { moveX: 0, jump: false }, DEFAULT_SIM_PARAMS);
+    expect(shooter.mode).toBe('chase');
+    expect(shooter.vx).toBe(0);
+    expect(shooter.x).toBeCloseTo(0.7, 6);
+
+    // 2. John beyond 0.35 screen width => advances at 100% speed until within engage distance
+    shooter.x = 0.5;
+    stepSimulation(sim, { moveX: 0, jump: false }, DEFAULT_SIM_PARAMS);
+    expect(shooter.vx).toBeCloseTo(DEFAULT_SIM_PARAMS.maxWalkSpeed, 5);
+    expect(shooter.x).toBeGreaterThan(0.5);
+
+    // 3. Ally blocking line of fire inside 0.35 screen width => advances at 100% speed
+    shooter.x = 0.7;
+    placeTerrorist(ally, 0, 0.85, 1, {
+      patrolMinX: 0.85,
+      patrolMaxX: 0.85,
+      pauseRemaining: 10,
+      mode: 'patrol',
+    });
+    stepSimulation(sim, { moveX: 0, jump: false }, DEFAULT_SIM_PARAMS);
+    expect(shooter.vx).toBeCloseTo(DEFAULT_SIM_PARAMS.maxWalkSpeed, 5);
+
+    // 4. Standing shooter sees John clearly over desk inside 0.35 screen width => plants feet (vx = 0)
+    placeTerrorist(ally, 1, 3.0, 1, { pauseRemaining: 10 });
+    sim.john.x = 1.4;
+    shooter.x = 1.1; // just left of desk at 1.15..1.37
+    shooter.patrolMinX = 0.1;
+    shooter.patrolMaxX = 1.1;
+    shooter.facing = 1;
+    shooter.openingShotFired = false;
+    shooter.crouching = false;
+    shooter.windingUp = false;
+    shooter.fireCooldown = 1.0;
+    stepSimulation(sim, { moveX: 0, moveY: 0, jump: false }, DEFAULT_SIM_PARAMS);
+    expect(shooter.crouching).toBe(false);
+    expect(shooter.vx).toBe(0);
+
+    // 5. Obstacle (crate) blocks the horizontal shot while John is still visible above it => advances at 100%
+    const crateSim = createSimulation(313, {
+      spawnFloor: 0,
+      spawnX: 1.35,
+      terroristCount: 1,
+      obstacles: [
+        { id: 'crate-1', kind: 'crate', material: 'wood', x: 1.15, y: 0, width: DEFAULT_SIM_PARAMS.crateWidth, height: DEFAULT_SIM_PARAMS.crateHeight },
+      ],
+    });
+    const crateShooter = crateSim.terrorists[0];
+    placeTerrorist(crateShooter, 0, 1.05, 1, {
+      patrolMinX: 0.1,
+      patrolMaxX: 1.14,
+      pauseRemaining: 0,
+      mode: 'chase',
+    });
+    crateSim.john.spawnProtectionRemaining = 0;
+    crateSim.john.y = DEFAULT_SIM_PARAMS.crateHeight; // elevated so diagonal LOS clears crate, horizontal shot hits crate
+    crateSim.john.grounded = true;
+    crateShooter.windingUp = true;
+    crateShooter.windupRemaining = 0.5;
+    stepSimulation(crateSim, { moveX: 0, moveY: 0, jump: false }, DEFAULT_SIM_PARAMS);
+    expect(crateShooter.vx).toBeCloseTo(DEFAULT_SIM_PARAMS.maxWalkSpeed, 5);
+    expect(crateShooter.x).toBeGreaterThan(1.05);
   });
 
   it('atira em pé no primeiro disparo (tiro alto), agacha se o John permanecer agachado no aberto e levanta quando John levanta', () => {

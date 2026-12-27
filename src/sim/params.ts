@@ -71,7 +71,9 @@ export const DEFAULT_SIM_PARAMS = {
 
   /** Pistol & survival combat parameters */
   johnMaxHp: 3,
-  pistolCooldownSec: 0.5,
+  pistolCooldownSec: 0.3,
+  /** Input buffer window before pistol cooldown ends so quick taps/clicks are not dropped (s) */
+  pistolBufferSec: 0.08,
   /** Bullet crosses 1 screen width in 0.6 s => 1/0.6 screen widths / s */
   bulletCrossTimeSec: 0.6,
   bulletSpeed: 1 / 0.6,
@@ -105,9 +107,11 @@ export const DEFAULT_SIM_PARAMS = {
   terroristVisionRange: 0.75,
   /** Initial reaction / aim windup before first shot (s) */
   terroristReactionMinSec: 0.4,
-  terroristReactionMaxSec: 0.8,
+  terroristReactionMaxSec: 0.7,
   /** Interval between pistol shots after initial reaction (s) */
-  terroristPistolCooldownSec: 1.2,
+  terroristPistolCooldownSec: 0.8,
+  /** Max horizontal distance (screen widths) where a terrorist plants feet to shoot with a clear line of fire */
+  terroristEngageDistance: 0.35,
   /** Terrorist respawn delay after death (s) */
   terroristRespawnDelaySec: 5.0,
   /** Stagger duration when John lands on a living terrorist from a jump (s) */

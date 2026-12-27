@@ -359,6 +359,8 @@ export interface JohnState {
   contextualAction: ContextualAction;
   /** Minimum interval cooldown before next pistol shot (s) */
   pistolCooldown: number;
+  /** Remaining pistol shot buffer window (s) when pressed just before cooldown ends */
+  pistolBufferRemaining: number;
   /** Remaining visual hit flash timer (s) */
   hitFlashRemaining: number;
   /** Equipped sneaker durability (0..3 glass crossings) */

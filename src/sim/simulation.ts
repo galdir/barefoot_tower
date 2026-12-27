@@ -170,6 +170,7 @@ export function createSimulation(seed: number, options?: SimulationOptions): Sim
       ductTrip: null,
       contextualAction: null,
       pistolCooldown: 0,
+      pistolBufferRemaining: 0,
       hitFlashRemaining: 0,
       sneakers: Math.max(0, Math.min(params.sneakerMaxDurability, Math.floor(options?.initialSneakers ?? 0))),
       vest: Math.max(0, Math.min(params.vestMaxDurability, Math.floor(options?.initialVest ?? 0))),
@@ -272,6 +273,7 @@ export function stepSimulation(
 
   // Decrement timers cleanly (with float tolerance so exact tick limits match spec)
   john.pistolCooldown = decrementTimer(john.pistolCooldown, dt);
+  john.pistolBufferRemaining = decrementTimer(john.pistolBufferRemaining, dt);
   john.spawnProtectionRemaining = decrementTimer(john.spawnProtectionRemaining, dt);
   john.transportCooldownRemaining = decrementTimer(john.transportCooldownRemaining, dt);
   john.hitFlashRemaining = decrementTimer(john.hitFlashRemaining, dt);
@@ -290,6 +292,7 @@ export function stepSimulation(
     john.elevatorTrip = null;
     john.ductTrip = null;
     john.contextualAction = null;
+    john.pistolBufferRemaining = 0;
     john.jumpBufferRemaining = 0;
     john.coyoteTimeRemaining = 0;
     john.jumpWasHeld = input.jump;
@@ -573,8 +576,15 @@ export function stepSimulation(
     // 5. Horizontal pistol fire (never reduces walk speed; available standing, crouched, airborne, and on stairs; disabled during travel)
     const inBlockedTransport =
       Boolean(john.ductTrip) || (john.elevatorTrip !== null && john.elevatorTrip.phase !== 'selecting');
-    if (!inBlockedTransport && input.fire) {
-      tryFirePistol(state, params);
+    if (inBlockedTransport) {
+      john.pistolBufferRemaining = 0;
+    } else {
+      if (input.fire) {
+        john.pistolBufferRemaining = params.pistolBufferSec;
+      }
+      if (john.pistolBufferRemaining > TIMER_EPS && john.pistolCooldown <= TIMER_EPS) {
+        tryFirePistol(state, params);
+      }
     }
 
     john.contextualAction = getContextualAction(state, params);
@@ -658,6 +668,7 @@ function respawnJohn(state: SimState, params: SimParams): void {
   john.elevatorTrip = null;
   john.ductTrip = null;
   john.pistolCooldown = 0;
+  john.pistolBufferRemaining = 0;
   john.hitFlashRemaining = 0;
   john.sneakers = 0;
   john.vest = 0;
@@ -682,9 +693,10 @@ function tryFirePistol(state: SimState, params: SimParams): void {
   const muzzleX = muzzle.x;
   const muzzleY = muzzle.y;
 
-  // Attacking cancels spawn protection immediately
+  // Attacking cancels spawn protection immediately and consumes any buffered shot
   john.spawnProtectionRemaining = 0;
   john.pistolCooldown = params.pistolCooldownSec;
+  john.pistolBufferRemaining = 0;
 
   const bullet: BulletState = {
     id: state.nextBulletId++,
@@ -862,6 +874,7 @@ function stepBullets(state: SimState, dt: number, params: SimParams): void {
     john.crouching = false;
     john.vx = 0;
     john.vy = 0;
+    john.pistolBufferRemaining = 0;
     john.respawnRemaining = params.respawnDelaySec;
     john.deathX = deadJohnPending.x;
     john.deathY = deadJohnPending.y;

@@ -387,17 +387,17 @@ export function canTerroristSeeJohn(
 }
 
 /**
- * Checks whether another living terrorist is directly in the shooter's line of fire
- * before the bullet hits a wall or reaches max range.
+ * Checks in a single raycast whether an ally or solid obstacle blocks the terrorist's
+ * horizontal shot in its current posture before reaching `targetDist`.
  */
-export function hasAllyInLineOfFire(
+function checkLineOfFire(
   shooter: TerroristState,
   angle: number,
   terrorists: readonly TerroristState[],
   floor: FloorState,
   targetDist: number,
   params: SimParams = DEFAULT_SIM_PARAMS,
-): boolean {
+): { allyBlocked: boolean; obstacleBlocked: boolean } {
   const origin = getTerroristMuzzle(shooter, params);
   const dx = Math.cos(angle);
   const dy = Math.sin(angle);
@@ -409,6 +409,7 @@ export function hasAllyInLineOfFire(
   const endY = origin.y + dy * segLen;
   const halfW = params.johnWidth / 2;
 
+  let allyBlocked = false;
   for (const ally of terrorists) {
     if (!ally.alive || ally.id === shooter.id || ally.floorIndex !== shooter.floorIndex) continue;
     const allyHeight = getCharacterHeight(ally.crouching, params);
@@ -422,9 +423,30 @@ export function hasAllyInLineOfFire(
       ally.x + halfW,
       ally.y + allyHeight,
     );
-    if (hitT !== null) return true;
+    if (hitT !== null) {
+      allyBlocked = true;
+      break;
+    }
   }
-  return false;
+
+  const obstacleBlocked =
+    geoHit !== null && geoHit.distance < targetDist - params.johnWidth * 0.45;
+  return { allyBlocked, obstacleBlocked };
+}
+
+/**
+ * Checks whether another living terrorist is directly in the shooter's line of fire
+ * before the bullet hits a wall or reaches max range.
+ */
+export function hasAllyInLineOfFire(
+  shooter: TerroristState,
+  angle: number,
+  terrorists: readonly TerroristState[],
+  floor: FloorState,
+  targetDist: number,
+  params: SimParams = DEFAULT_SIM_PARAMS,
+): boolean {
+  return checkLineOfFire(shooter, angle, terrorists, floor, targetDist, params).allyBlocked;
 }
 
 function fireTerroristPistol(
@@ -693,9 +715,24 @@ export function stepTerrorists(
       // Stand back up immediately if John stands up.
       t.crouching = t.openingShotFired && john.crouching;
 
-      // Chase horizontally at 100% speed while standing; immobile while crouched
+      // Combat: evaluate line of fire and engagement distance before moving or shooting
+      const aimAngle = t.facing > 0 ? 0 : Math.PI;
       const dxToJohn = john.x - t.x;
-      if (!t.crouching && Math.abs(dxToJohn) > params.johnWidth * 0.6) {
+      const targetDist = Math.abs(dxToJohn);
+      const { allyBlocked, obstacleBlocked } = checkLineOfFire(
+        t,
+        aimAngle,
+        terrorists,
+        floor,
+        targetDist,
+        params,
+      );
+      const hasCleanShot = !allyBlocked && !obstacleBlocked;
+      const inEngageRange = targetDist <= params.terroristEngageDistance + EPS;
+
+      // Plant feet to shoot when crouched or within engagement distance with a clean line of fire.
+      // Otherwise advance at 100% speed until regaining a clean shot within range.
+      if (!t.crouching && !(inEngageRange && hasCleanShot)) {
         const dir = dxToJohn >= 0 ? 1 : -1;
         const nextX = t.x + dir * chaseSpeed * dt;
         const clamped = Math.max(t.patrolMinX, Math.min(t.patrolMaxX, nextX));
@@ -705,17 +742,14 @@ export function stepTerrorists(
         t.vx = 0;
       }
 
-      // Combat: initial reaction windup (0.4..0.8 s), then 1.2 s interval between strictly horizontal pistol shots
-      const aimAngle = t.facing > 0 ? 0 : Math.PI;
-      const targetDist = Math.abs(john.x - t.x);
-
+      // Initial reaction windup (0.4..0.7 s), then 0.80 s interval between strictly horizontal pistol shots
       if (t.windingUp) {
         t.windupRemaining = decrementTimer(t.windupRemaining, dt);
       }
       const readyToFire = t.windingUp
         ? t.windupRemaining <= TIMER_EPS
         : t.fireCooldown <= TIMER_EPS;
-      if (readyToFire && !hasAllyInLineOfFire(t, aimAngle, terrorists, floor, targetDist, params)) {
+      if (readyToFire && !allyBlocked) {
         fireTerroristPistol(state, t, params);
         t.openingShotFired = true;
         t.windingUp = false;
