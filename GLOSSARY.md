@@ -100,11 +100,19 @@ Arma especial de arremesso único que o John pode levar da sobrevivência para s
 
 **Alcance da bala**
 
-Distância total que uma bala pode percorrer, incluindo o trecho após um eventual ricochete.
+Distância máxima que uma bala percorre em linha horizontal antes de desaparecer.
+
+**Tiro alto**
+
+Disparo horizontal na altura do peito de um personagem em pé. Passa por cima de mesas e de personagens agachados, mas é bloqueado por caixas.
+
+**Tiro baixo**
+
+Disparo horizontal na altura das pernas, feito agachado ou por atiradores da corrida configurados para tiro rasteiro. É bloqueado por mesas e caixas e pode ser evitado com salto.
 
 **Previsão de trajetória**
 
-Linha pontilhada que indica o caminho esperado do disparo ou arremesso em relação ao cenário, sem considerar os personagens.
+Linha pontilhada que indica a parábola esperada do arremesso de uma granada em relação ao cenário, sem considerar os personagens.
 
 **Durabilidade**
 

@@ -81,8 +81,7 @@ describe('Elevadores — interação estrita, tempos e proteção', () => {
       vx: DEFAULT_SIM_PARAMS.bulletSpeed,
       vy: 0,
       remainingRange: 1.5,
-      bouncesRemaining: 0,
-      hasReflected: false,
+      shotHeight: 'high',
     });
     stepSimulation(
       state,
@@ -106,8 +105,7 @@ describe('Elevadores — interação estrita, tempos e proteção', () => {
       vx: DEFAULT_SIM_PARAMS.bulletSpeed,
       vy: 0,
       remainingRange: 1.5,
-      bouncesRemaining: 0,
-      hasReflected: false,
+      shotHeight: 'high',
     });
     stepSimulation(state, { moveX: 0, moveY: 0, jump: false }, DEFAULT_SIM_PARAMS);
     expect(state.john.hp).toBe(1);
@@ -132,8 +130,7 @@ describe('Elevadores — interação estrita, tempos e proteção', () => {
       vx: DEFAULT_SIM_PARAMS.bulletSpeed,
       vy: 0,
       remainingRange: 1.5,
-      bouncesRemaining: 0,
-      hasReflected: false,
+      shotHeight: 'high',
     });
     const travelEvents = stepTicks(state, 45, { moveX: 0, moveY: 0, jump: false });
     expect(state.john.hp).toBe(1);
@@ -198,8 +195,6 @@ describe('Dutos — entrada instantânea, rotas fixas, aviso e bloqueio de 2 s',
       moveX: 0,
       moveY: 0,
       jump: false,
-      aimActive: true,
-      aimAngle: 0,
       fire: true,
     });
     expect(state.bullets).toHaveLength(0);

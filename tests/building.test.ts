@@ -286,39 +286,47 @@ describe('Prédio de cinco andares — escadas e limites', () => {
     expect(state.john.facing).toBe(-1);
     expect(state.events).toHaveLength(0); // silent climb
 
-    // Release vertical input, try to jump and detach sideways mid-flight, while aiming manually
-    stepTicks(state, 30, {
-      moveX: 1,
-      moveY: 0,
-      jump: true,
-      aimActive: true,
-      aimAngle: Math.PI / 4,
-    });
+    // Release vertical input, try to jump and detach sideways mid-flight, while turning left/right and firing horizontally
+    stepTicks(state, 15, { moveX: 1, moveY: 0, jump: true });
     expect(state.john.y).toBeCloseTo(midY, 6);
     expect(state.john.x).toBeCloseTo(midX, 6);
     expect(state.john.onStairId).toBe('stair-left');
-    expect(state.john.aiming).toBe(true);
-    expect(state.john.aimAngle).toBeCloseTo(Math.PI / 4, 5);
+    expect(state.john.crouching).toBe(false);
+    expect(state.john.facing).toBe(1);
     expect(state.events).toHaveLength(0);
 
-    // Climbing while actively aiming does NOT override facing with stair travel direction
-    state.john.facing = 1;
-    stepTicks(state, 10, {
-      moveX: 0,
-      moveY: 1,
-      jump: false,
-      aimActive: true,
-      aimAngle: 0,
-    });
-    expect(state.john.facing).toBe(1);
+    // Can also turn left and fire horizontally while stopped on the stair
+    stepSimulation(state, { moveX: -1, moveY: 0, jump: false, fire: true }, DEFAULT_SIM_PARAMS);
+    expect(state.john.facing).toBe(-1);
+    expect(state.bullets).toHaveLength(1);
+    expect(state.bullets[0].vy).toBe(0);
 
-    // Align with floor 1 slab and detach with A/D (without vertical input)
-    stepTicks(state, 35, { moveX: 0, moveY: 1, jump: false });
+    // Align with floor 1 slab and detach easily with A/D (even with slight residual vertical input)
+    stepTicks(state, 45, { moveX: 0, moveY: 1, jump: false });
     expect(state.john.y).toBeCloseTo(DEFAULT_SIM_PARAMS.floorHeight, 2);
     stepSimulation(state, { moveX: 1, moveY: 0, jump: false }, DEFAULT_SIM_PARAMS);
     expect(state.john.onStairId).toBeNull();
     expect(state.john.grounded).toBe(true);
     expect(state.john.floorIndex).toBe(1);
+  });
+
+  it('prioriza descer sobre agachar na entrada superior da escada e exige direção predominantemente vertical para engatar', () => {
+    const state = createSimulation(26, {
+      ...DEFAULT_SIM_PARAMS,
+      spawnX: 0.12, // left stair entry on floor 1
+      spawnFloor: 1,
+      terroristCount: 0,
+    });
+
+    // Diagonal down-right input (not predominantly vertical) must NOT grab the stair
+    stepSimulation(state, { moveX: 0.9, moveY: -0.5, jump: false }, DEFAULT_SIM_PARAMS);
+    expect(state.john.onStairId).toBeNull();
+
+    // Reposition at upper entry and press straight down: prioritizes descending over crouching!
+    state.john.x = 0.12;
+    stepSimulation(state, { moveX: 0, moveY: -1, jump: false }, DEFAULT_SIM_PARAMS);
+    expect(state.john.onStairId).toBe('stair-left');
+    expect(state.john.crouching).toBe(false);
   });
 
   it('permite que projéteis atravessem os degraus enquanto a laje entre andares permanece sólida', () => {
@@ -339,15 +347,13 @@ describe('Prédio de cinco andares — escadas e limites', () => {
       vx: -DEFAULT_SIM_PARAMS.bulletSpeed,
       vy: 0,
       remainingRange: 1.5,
-      bouncesRemaining: 1,
-      hasReflected: false,
+      shotHeight: 'high',
     });
     stepTicks(state, 15, { moveX: 0, moveY: 0, jump: false });
     expect(state.bullets).toHaveLength(1);
     expect(state.bullets[0].x).toBeLessThan(0.12);
-    expect(state.bullets[0].hasReflected).toBe(false);
 
-    // Bullet fired straight up through the stairwell projection bounces off the floor 1 slab
+    // Bullet traveling up through the stairwell projection is absorbed by the solid floor 1 slab (no bounce)
     state.bullets = [
       {
         id: state.nextBulletId++,
@@ -357,15 +363,11 @@ describe('Prédio de cinco andares — escadas e limites', () => {
         vx: 0,
         vy: DEFAULT_SIM_PARAMS.bulletSpeed,
         remainingRange: 1.5,
-        bouncesRemaining: 1,
-        hasReflected: false,
+        shotHeight: 'high',
       },
     ];
     stepTicks(state, 12, { moveX: 0, moveY: 0, jump: false });
-    expect(state.bullets).toHaveLength(1);
-    expect(state.bullets[0].hasReflected).toBe(true);
-    expect(state.bullets[0].vy).toBeLessThan(0);
-    expect(state.bullets[0].y).toBeLessThan(H);
+    expect(state.bullets).toHaveLength(0);
   });
 
   it('impede mudar de andar por salto comum em qualquer andar', () => {

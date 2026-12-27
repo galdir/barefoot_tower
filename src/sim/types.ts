@@ -32,12 +32,6 @@ export interface RayHit {
   surfaceId: string;
 }
 
-export interface TrajectoryResult {
-  points: Vec2[];
-  reflection: RayHit | null;
-  endReason: 'range' | 'absorbed' | 'reflected_end';
-}
-
 export type Facing = -1 | 1;
 
 export type TerroristAiMode = 'patrol' | 'chase' | 'investigate';
@@ -50,6 +44,8 @@ export interface NoiseEvent {
   readonly x: number;
 }
 
+export type ShotHeight = 'high' | 'low';
+
 export interface TerroristState {
   readonly id: string;
   /** Horizontal center X in screen-width units */
@@ -59,6 +55,10 @@ export interface TerroristState {
   /** Horizontal velocity (screen widths / s) */
   vx: number;
   facing: Facing;
+  /** Whether the terrorist is currently crouched to fire low shots */
+  crouching: boolean;
+  /** Whether the terrorist has fired its opening standing shot in this visual encounter */
+  openingShotFired: boolean;
   /** Fixed 0-based origin floor index (0..4) */
   readonly floorIndex: number;
   /** Continuous walkable patrol interval [minX, maxX] on origin floor */
@@ -97,8 +97,8 @@ export interface BulletState {
   vx: number;
   vy: number;
   remainingRange: number;
-  bouncesRemaining: number;
-  hasReflected: boolean;
+  /** High (chest height) or low (leg height) horizontal shot */
+  shotHeight: ShotHeight;
 }
 
 export type ContextualAction = 'elevator' | 'duct' | 'stair' | null;
@@ -135,8 +135,7 @@ export interface DuctTripState {
 }
 
 export type SimEvent =
-  | { type: 'shot'; ownerId: string; x: number; y: number; angle: number }
-  | { type: 'ricochet'; x: number; y: number; material: SurfaceMaterial }
+  | { type: 'shot'; ownerId: string; x: number; y: number; angle: number; shotHeight: ShotHeight }
   | { type: 'absorb'; x: number; y: number; material: SurfaceMaterial }
   | {
       type: 'hit';
@@ -236,6 +235,8 @@ export interface JohnState {
   floorIndex: number;
   /** Active stair shaft ID when attached to a stair, otherwise null */
   onStairId: string | null;
+  /** Whether John is currently crouched (immobile, low profile, fires low shots) */
+  crouching: boolean;
   grounded: boolean;
   /** Which surface John is standing on, if any */
   standingOnId: string | 'floor' | null;
@@ -243,6 +244,10 @@ export interface JohnState {
   jumpElapsed: number;
   /** Whether jump input was held on previous step (prevents repeat/double jump) */
   jumpWasHeld: boolean;
+  /** Remaining jump buffer window (s) when pressed just before landing */
+  jumpBufferRemaining: number;
+  /** Remaining coyote time window (s) after walking off a ledge */
+  coyoteTimeRemaining: number;
   /** Current health points (hearts) */
   hp: number;
   maxHp: number;
@@ -261,10 +266,6 @@ export interface JohnState {
   contextualAction: ContextualAction;
   /** Minimum interval cooldown before next pistol shot (s) */
   pistolCooldown: number;
-  /** Active manual aim flag */
-  aiming: boolean;
-  /** Current aim angle in radians (0 = right, +PI/2 = up) */
-  aimAngle: number;
   /** Remaining visual hit flash timer (s) */
   hitFlashRemaining: number;
   /** Last death position for local respawn countdown display */
@@ -284,17 +285,11 @@ export interface CameraState {
 export interface PlayerInput {
   /** Analog horizontal movement in [-1, 1] */
   moveX: number;
-  /** Analog vertical movement in [-1, 1] (+1 = up, -1 = down) for stairs */
+  /** Analog vertical movement in [-1, 1] (+1 = up, -1 = down) for stairs / crouch / interact */
   moveY?: number;
   /** Jump action (button / Space) */
   jump: boolean;
-  /** Whether manual aim is currently held (right joystick drag or LMB hold) */
-  aimActive?: boolean;
-  /** Manual aim direction in radians (0 = right, +PI/2 = up) */
-  aimAngle?: number;
-  /** True when aim is cancelled this step (stick center, RMB, focus loss) */
-  aimCancel?: boolean;
-  /** True on release tick when attempting to fire */
+  /** True on tick when firing horizontally */
   fire?: boolean;
   /** 0-based destination floor selected from the elevator UI */
   selectElevatorFloor?: number | null;
@@ -331,8 +326,5 @@ export const NEUTRAL_INPUT: Readonly<PlayerInput> = Object.freeze({
   moveX: 0,
   moveY: 0,
   jump: false,
-  aimActive: false,
-  aimAngle: 0,
-  aimCancel: false,
   fire: false,
 });

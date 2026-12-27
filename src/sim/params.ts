@@ -35,6 +35,8 @@ export const DEFAULT_SIM_PARAMS = {
   /** John collider dimensions in screen-width units */
   johnWidth: 0.065,
   johnHeight: 0.16,
+  /** Crouched height fraction of johnHeight (0.16 * 0.52 = 0.0832 < deskHeight 0.095) */
+  crouchHeightFraction: 0.52,
 
   /** Walk speed: crosses 1 screen width in 2.0 s => 0.5 screen widths / s */
   walkCrossTimeSec: 2,
@@ -43,6 +45,11 @@ export const DEFAULT_SIM_PARAMS = {
   /** Jump parameters: 0.6 s total duration, feet apex at 1.2 * johnHeight */
   jumpDurationSec: 0.6,
   jumpHeightInJohnHeights: 1.2,
+  /** Jump ergonomics: input buffer before landing & coyote time after walking off a ledge */
+  jumpBufferSec: 0.1,
+  coyoteTimeSec: 0.08,
+  /** Stair attachment requires |moveY| >= |moveX| * stairAttachVerticalRatio */
+  stairAttachVerticalRatio: 1.25,
 
   /** Camera lookahead smoothing */
   cameraLookAheadDistance: 0.16,
@@ -71,8 +78,10 @@ export const DEFAULT_SIM_PARAMS = {
   respawnDelaySec: 3,
   /** Spawn/respawn invulnerability period (s) */
   spawnProtectionSec: 2,
-  /** Relative height of John's muzzle from his feet (fraction of johnHeight) */
-  muzzleHeightFraction: 0.62,
+  /** Relative height of standing chest muzzle from feet (0.16 * 0.68 = 0.1088 > deskHeight 0.095, < crateHeight 0.13) */
+  muzzleHeightFraction: 0.68,
+  /** Relative height of crouched leg-level muzzle from feet (0.16 * 0.25 = 0.04 < deskHeight 0.095) */
+  crouchedMuzzleHeightFraction: 0.25,
   /** Duration of visual hit flash (s) */
   hitFlashSec: 0.25,
 
@@ -94,8 +103,6 @@ export const DEFAULT_SIM_PARAMS = {
   /** Initial reaction / aim windup before first shot (s) */
   terroristReactionMinSec: 0.4,
   terroristReactionMaxSec: 0.8,
-  /** Random angular error (+/- degrees) without lead prediction */
-  terroristAimErrorDeg: 6,
   /** Interval between pistol shots after initial reaction (s) */
   terroristPistolCooldownSec: 1.2,
   /** Terrorist respawn delay after death (s) */

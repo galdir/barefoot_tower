@@ -228,4 +228,53 @@ describe('Primeiro corredor jogável — simulação', () => {
     expect(idle.john.vx).toBe(0);
     expect(idle.john.grounded).toBe(true);
   });
+
+  it('aplica Jump Buffer (~100 ms) antes de tocar o chão preservando altura e duração do salto', () => {
+    const state = createSimulation(55, { ...DEFAULT_SIM_PARAMS, obstacles: [], terroristCount: 0 });
+    stepSimulation(state, { moveX: 0, jump: true }, DEFAULT_SIM_PARAMS);
+    // Walk until 4 ticks (~66 ms < 100 ms) before landing
+    for (let i = 0; i < 31; i += 1) {
+      stepSimulation(state, { moveX: 0, jump: false }, DEFAULT_SIM_PARAMS);
+    }
+    expect(state.john.grounded).toBe(false);
+    // Press jump slightly early (within 100 ms buffer)
+    stepSimulation(state, { moveX: 0, jump: true }, DEFAULT_SIM_PARAMS);
+    // Release and step 6 ticks: John lands and immediately jumps again!
+    for (let i = 0; i < 6; i += 1) {
+      stepSimulation(state, { moveX: 0, jump: false }, DEFAULT_SIM_PARAMS);
+    }
+    expect(state.john.grounded).toBe(false);
+    expect(state.john.y).toBeGreaterThan(0);
+    expect(state.john.vy).toBeGreaterThan(0);
+  });
+
+  it('aplica Coyote Time (~80 ms) ao sair da borda de uma mesa/caixa preservando altura do salto', () => {
+    const state = createSimulation(56, {
+      ...DEFAULT_SIM_PARAMS,
+      obstacles: [{ id: 'd1', kind: 'desk', material: 'wood', x: 0.5, y: 0, width: 0.22, height: 0.095 }],
+      terroristCount: 0,
+    });
+    // Place John on top right edge of the desk
+    state.john.x = 0.72 + DEFAULT_SIM_PARAMS.johnWidth / 2 - 0.005;
+    state.john.y = 0.095;
+    state.john.grounded = true;
+    state.john.standingOnId = 'd1';
+
+    // Walk right off the ledge (tick 1 leaves edge, ticks 2..3 are ~33 ms < 80 ms coyote time)
+    stepSimulation(state, { moveX: 1, jump: false }, DEFAULT_SIM_PARAMS);
+    stepSimulation(state, { moveX: 1, jump: false }, DEFAULT_SIM_PARAMS);
+    expect(state.john.grounded).toBe(false);
+    expect(state.john.coyoteTimeRemaining).toBeGreaterThan(0);
+
+    // Jump during coyote window succeeds!
+    stepSimulation(state, { moveX: 0, jump: true }, DEFAULT_SIM_PARAMS);
+    expect(state.john.vy).toBeGreaterThan(0);
+    let maxY = state.john.y;
+    for (let i = 0; i < 20; i += 1) {
+      stepSimulation(state, { moveX: 0, jump: false }, DEFAULT_SIM_PARAMS);
+      maxY = Math.max(maxY, state.john.y);
+    }
+    const expectedApex = 0.095 + DEFAULT_SIM_PARAMS.jumpHeightInJohnHeights * DEFAULT_SIM_PARAMS.johnHeight;
+    expect(maxY).toBeGreaterThan(expectedApex - 0.02);
+  });
 });

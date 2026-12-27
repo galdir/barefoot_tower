@@ -6,9 +6,8 @@ export interface InputController {
   setJoystickValue(value: number): void;
   setJoystickVector(x: number, y: number): void;
   setJumpButton(pressed: boolean): void;
-  setAim(active: boolean, angle: number): void;
-  cancelAim(): void;
-  requestFire(angle?: number): void;
+  setFireButton(pressed: boolean): void;
+  requestFire(): void;
   selectElevatorFloor(floorIndex: number): void;
   cancelTransport(): void;
   dispose(): void;
@@ -20,12 +19,11 @@ export function createInputController(): InputController {
   let upHeld = false;
   let downHeld = false;
   let keyJumpHeld = false;
+  let keyFireHeld = false;
   let joystickX = 0;
   let joystickY = 0;
   let touchJumpHeld = false;
-  let aimActive = false;
-  let aimAngle = 0;
-  let pendingCancel = false;
+  let touchFireHeld = false;
   let pendingFire = false;
   let pendingElevatorFloor: number | null = null;
   let pendingCancelTransport = false;
@@ -60,6 +58,12 @@ export function createInputController(): InputController {
         event.preventDefault();
         keyJumpHeld = true;
         break;
+      case 'KeyJ':
+      case 'Enter':
+        event.preventDefault();
+        keyFireHeld = true;
+        pendingFire = true;
+        break;
       default:
         break;
     }
@@ -86,6 +90,10 @@ export function createInputController(): InputController {
       case 'Space':
         keyJumpHeld = false;
         break;
+      case 'KeyJ':
+      case 'Enter':
+        keyFireHeld = false;
+        break;
       default:
         break;
     }
@@ -97,13 +105,11 @@ export function createInputController(): InputController {
     upHeld = false;
     downHeld = false;
     keyJumpHeld = false;
+    keyFireHeld = false;
     joystickX = 0;
     joystickY = 0;
     touchJumpHeld = false;
-    if (aimActive) {
-      pendingCancel = true;
-    }
-    aimActive = false;
+    touchFireHeld = false;
     pendingFire = false;
     pendingElevatorFloor = null;
     pendingCancelTransport = false;
@@ -126,21 +132,16 @@ export function createInputController(): InputController {
       const keyboardY = (upHeld ? 1 : 0) - (downHeld ? 1 : 0);
       const moveX = Math.abs(joystickX) > 0.01 ? joystickX : keyboardX;
       const moveY = Math.abs(joystickY) > 0.01 ? joystickY : keyboardY;
-      const fire = pendingFire && !pendingCancel;
-      const aimCancel = pendingCancel;
+      const fire = pendingFire || keyFireHeld || touchFireHeld;
       const selectElevatorFloor = pendingElevatorFloor;
       const cancelTransport = pendingCancelTransport;
       pendingFire = false;
-      pendingCancel = false;
       pendingElevatorFloor = null;
       pendingCancelTransport = false;
       return {
         moveX: Math.max(-1, Math.min(1, moveX)),
         moveY: Math.max(-1, Math.min(1, moveY)),
         jump: keyJumpHeld || touchJumpHeld,
-        aimActive,
-        aimAngle,
-        aimCancel,
         fire,
         selectElevatorFloor,
         cancelTransport,
@@ -157,27 +158,14 @@ export function createInputController(): InputController {
     setJumpButton(pressed: boolean) {
       touchJumpHeld = pressed;
     },
-    setAim(active: boolean, angle: number) {
-      aimActive = active;
-      if (Number.isFinite(angle)) {
-        aimAngle = angle;
-      }
-      if (active) {
-        pendingCancel = false;
+    setFireButton(pressed: boolean) {
+      touchFireHeld = pressed;
+      if (pressed) {
+        pendingFire = true;
       }
     },
-    cancelAim() {
-      aimActive = false;
-      pendingFire = false;
-      pendingCancel = true;
-    },
-    requestFire(angle?: number) {
-      if (typeof angle === 'number' && Number.isFinite(angle)) {
-        aimAngle = angle;
-      }
-      aimActive = false;
+    requestFire() {
       pendingFire = true;
-      pendingCancel = false;
     },
     selectElevatorFloor(floorIndex: number) {
       pendingElevatorFloor = floorIndex;

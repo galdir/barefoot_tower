@@ -2,7 +2,6 @@ import {
   DEFAULT_SIM_PARAMS,
   createFixedClock,
   createSimulation,
-  getMuzzlePosition,
   resetClockBaseline,
   stepFixedClock,
   stepSimulation,
@@ -48,7 +47,7 @@ export async function mountGame(root: HTMLElement): Promise<void> {
           <button type="submit" class="play-btn" id="play-btn">Jogar</button>
         </form>
         <div class="title-meta">
-          <span>Desktop: A / D, W / S escadas, Espaço, mouse mira/atira (direito cancela)</span>
+          <span>Desktop: A/D/←→, W/↑ escada, S/↓ agachar/descer, Espaço, J/Enter ou clique para atirar</span>
           ${supportsFullscreen ? '<button type="button" class="icon-btn" id="title-fs-btn">Tela cheia</button>' : ''}
         </div>
       </section>
@@ -94,13 +93,12 @@ export async function mountGame(root: HTMLElement): Promise<void> {
             <div class="joystick-thumb" id="joystick-thumb"></div>
           </div>
           <div class="right-controls">
-            <button type="button" class="jump-btn" id="jump-btn" aria-label="Saltar">
-              SALTAR
+            <button type="button" class="action-btn fire-btn" id="fire-btn" aria-label="Atirar">
+              ATIRAR
             </button>
-            <div class="aim-joystick-zone" id="aim-joystick-zone" aria-label="Mira 360 graus">
-              <div class="aim-center-dot"></div>
-              <div class="joystick-thumb aim-thumb" id="aim-joystick-thumb"></div>
-            </div>
+            <button type="button" class="action-btn jump-btn" id="jump-btn" aria-label="Pular">
+              PULAR
+            </button>
           </div>
         </footer>
       </main>
@@ -126,8 +124,7 @@ export async function mountGame(root: HTMLElement): Promise<void> {
   const controlsBar = mustGet<HTMLElement>(root, '#controls-bar');
   const joystickZone = mustGet<HTMLElement>(root, '#joystick-zone');
   const joystickThumb = mustGet<HTMLElement>(root, '#joystick-thumb');
-  const aimJoystickZone = mustGet<HTMLElement>(root, '#aim-joystick-zone');
-  const aimJoystickThumb = mustGet<HTMLElement>(root, '#aim-joystick-thumb');
+  const fireBtn = mustGet<HTMLButtonElement>(root, '#fire-btn');
   const jumpBtn = mustGet<HTMLButtonElement>(root, '#jump-btn');
   const devDebugBtn = import.meta.env.DEV
     ? root.querySelector<HTMLButtonElement>('#dev-debug-btn')
@@ -290,143 +287,48 @@ export async function mountGame(root: HTMLElement): Promise<void> {
   jumpBtn.addEventListener('pointercancel', endJump);
   jumpBtn.addEventListener('lostpointercapture', endJump);
 
-  // Virtual right 360° aim joystick (drag to aim, release to fire, center to cancel)
-  let aimPointerId: number | null = null;
-  let aimCancelledByCenter = false;
-  let lastAimAngle = 0;
-  const maxAimOffsetPx = 30;
-  const aimDeadzonePx = 10;
-
-  const resetAimVisual = (shouldCancel = false) => {
-    aimPointerId = null;
-    aimCancelledByCenter = false;
-    aimJoystickThumb.classList.remove('dragging');
-    aimJoystickThumb.classList.remove('cancelling');
-    aimJoystickThumb.style.transform = 'translate3d(0, 0, 0)';
-    if (shouldCancel) {
-      input.cancelAim();
-    }
+  // Fire button (direct horizontal shot on touch + mouse)
+  let firePointerId: number | null = null;
+  const resetFireVisual = () => {
+    firePointerId = null;
+    fireBtn.classList.remove('pressed');
+    input.setFireButton(false);
   };
 
-  const updateAimStickFromPointer = (clientX: number, clientY: number) => {
-    const rect = aimJoystickZone.getBoundingClientRect();
-    const cx = rect.left + rect.width / 2;
-    const cy = rect.top + rect.height / 2;
-    const dx = clientX - cx;
-    const dy = clientY - cy;
-    const dist = Math.hypot(dx, dy);
-    const clampedDist = Math.min(maxAimOffsetPx, dist);
-    const ux = dist > 0.001 ? dx / dist : 1;
-    const uy = dist > 0.001 ? dy / dist : 0;
-
-    aimJoystickThumb.style.transform = `translate3d(${ux * clampedDist}px, ${uy * clampedDist}px, 0)`;
-
-    if (dist < aimDeadzonePx) {
-      aimCancelledByCenter = true;
-      aimJoystickThumb.classList.add('cancelling');
-      input.cancelAim();
-      return;
-    }
-
-    aimCancelledByCenter = false;
-    aimJoystickThumb.classList.remove('cancelling');
-    // Convert screen Y-down to world Y-up angle
-    lastAimAngle = Math.atan2(-dy, dx);
-    input.setAim(true, lastAimAngle);
-  };
-
-  aimJoystickZone.addEventListener('pointerdown', (e) => {
+  fireBtn.addEventListener('pointerdown', (e) => {
     e.preventDefault();
-    if (aimPointerId !== null) return;
-    aimPointerId = e.pointerId;
-    aimJoystickZone.setPointerCapture(e.pointerId);
-    aimJoystickThumb.classList.add('dragging');
-    updateAimStickFromPointer(e.clientX, e.clientY);
+    firePointerId = e.pointerId;
+    fireBtn.setPointerCapture(e.pointerId);
+    fireBtn.classList.add('pressed');
+    input.setFireButton(true);
   });
 
-  aimJoystickZone.addEventListener('pointermove', (e) => {
-    if (e.pointerId !== aimPointerId) return;
-    e.preventDefault();
-    updateAimStickFromPointer(e.clientX, e.clientY);
-  });
-
-  const endAimStick = (e: PointerEvent, cancel: boolean) => {
-    if (e.pointerId !== aimPointerId) return;
-    const shouldCancel = cancel || aimCancelledByCenter;
-    const angle = lastAimAngle;
-    resetAimVisual(false);
-    if (shouldCancel) {
-      input.cancelAim();
-    } else {
-      input.requestFire(angle);
-    }
+  const endFire = (e: PointerEvent) => {
+    if (e.pointerId !== firePointerId) return;
+    resetFireVisual();
   };
-  aimJoystickZone.addEventListener('pointerup', (e) => endAimStick(e, false));
-  aimJoystickZone.addEventListener('pointercancel', (e) => endAimStick(e, true));
-  aimJoystickZone.addEventListener('lostpointercapture', (e) => endAimStick(e, true));
+  fireBtn.addEventListener('pointerup', endFire);
+  fireBtn.addEventListener('pointercancel', endFire);
+  fireBtn.addEventListener('lostpointercapture', endFire);
 
-  // Desktop mouse aim on viewport (hold LMB to aim, release to fire, RMB to cancel)
-  let mouseAiming = false;
-  let lastMouseAngle = 0;
-
-  const computeMouseAimAngle = (clientX: number, clientY: number): number => {
-    const rect = viewportFrame.getBoundingClientRect();
-    const ppu = rect.width / DEFAULT_SIM_PARAMS.screenWidth;
-    const camLeft = sim.camera.x - DEFAULT_SIM_PARAMS.screenWidth / 2;
-    const viewWorldH = DEFAULT_SIM_PARAMS.visibleFloors * DEFAULT_SIM_PARAMS.floorHeight;
-    const camTop = sim.camera.y + viewWorldH / 2;
-    const muzzle = getMuzzlePosition(sim.john, DEFAULT_SIM_PARAMS);
-    const muzzleScreenX = rect.left + (muzzle.x - camLeft) * ppu;
-    const muzzleScreenY = rect.top + (camTop - muzzle.y) * ppu;
-    return Math.atan2(-(clientY - muzzleScreenY), clientX - muzzleScreenX);
-  };
-
+  // Optional desktop left-click on viewport to fire horizontally (no pointer aim)
   viewportFrame.addEventListener('contextmenu', (e) => {
     e.preventDefault();
   });
 
   viewportFrame.addEventListener('pointerdown', (e) => {
     if (e.pointerType !== 'mouse') return;
-    if (e.button === 2) {
-      e.preventDefault();
-      if (mouseAiming) {
-        mouseAiming = false;
-        input.cancelAim();
-      }
-      return;
-    }
     if (e.button === 0) {
       e.preventDefault();
-      mouseAiming = true;
-      lastMouseAngle = computeMouseAimAngle(e.clientX, e.clientY);
-      input.setAim(true, lastMouseAngle);
+      input.requestFire();
     }
   });
 
-  const onMouseMove = (e: PointerEvent) => {
-    if (!mouseAiming || e.pointerType !== 'mouse') return;
-    lastMouseAngle = computeMouseAimAngle(e.clientX, e.clientY);
-    input.setAim(true, lastMouseAngle);
-  };
-
-  const onMouseUp = (e: PointerEvent) => {
-    if (!mouseAiming || e.pointerType !== 'mouse') return;
-    if (e.button === 0) {
-      mouseAiming = false;
-      lastMouseAngle = computeMouseAimAngle(e.clientX, e.clientY);
-      input.requestFire(lastMouseAngle);
-    }
-  };
-
-  window.addEventListener('pointermove', onMouseMove);
-  window.addEventListener('pointerup', onMouseUp);
-
   // Neutralize visuals & inputs on blur / tab hidden; reset clock baseline on resume
   const handleFocusLoss = () => {
-    mouseAiming = false;
     input.neutralize();
     resetJoystickVisual();
-    resetAimVisual(false);
+    resetFireVisual();
     resetJumpVisual();
   };
 
@@ -559,8 +461,6 @@ export async function mountGame(root: HTMLElement): Promise<void> {
     import.meta.hot.dispose(() => {
       window.cancelAnimationFrame(rafId);
       window.removeEventListener('blur', handleFocusLoss);
-      window.removeEventListener('pointermove', onMouseMove);
-      window.removeEventListener('pointerup', onMouseUp);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       document.removeEventListener('fullscreenchange', syncFullscreenLabels);
       window.removeEventListener('resize', updateLayout);

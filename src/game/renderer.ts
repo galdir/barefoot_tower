@@ -1,7 +1,6 @@
 import { Application, Container, Graphics, Text, TextStyle } from 'pixi.js';
 import {
   DEFAULT_SIM_PARAMS,
-  computePistolTrajectory,
   getMuzzlePosition,
   getTerroristMuzzle,
   isJohnHiddenInTransport,
@@ -63,7 +62,6 @@ export async function createGameRenderer(
   const backdropGfx = new Graphics();
   const accessesGfx = new Graphics();
   const obstaclesGfx = new Graphics();
-  const predictionGfx = new Graphics();
   const terroristsGfx = new Graphics();
   const johnGfx = new Graphics();
   const bulletsGfx = new Graphics();
@@ -113,7 +111,6 @@ export async function createGameRenderer(
     accessesGfx,
     ...floorLabels,
     obstaclesGfx,
-    predictionGfx,
     terroristsGfx,
     johnGfx,
     bulletsGfx,
@@ -158,16 +155,7 @@ export async function createGameRenderer(
 
   const recordEvents = (events: readonly SimEvent[], simTime: number) => {
     for (const ev of events) {
-      if (ev.type === 'ricochet') {
-        sparks.push({
-          x: ev.x,
-          y: ev.y,
-          color: 0x7ce8ff,
-          radius: 0.022,
-          expiresAt: simTime + 0.18,
-          duration: 0.18,
-        });
-      } else if (ev.type === 'absorb') {
+      if (ev.type === 'absorb') {
         sparks.push({
           x: ev.x,
           y: ev.y,
@@ -249,7 +237,6 @@ export async function createGameRenderer(
     );
     const visibleObstacles = state.building.floors.flatMap((f) => f.obstacles);
     drawObstacles(obstaclesGfx, visibleObstacles, ppu, toScreenX, toScreenY);
-    drawPrediction(predictionGfx, state, activeParams, ppu, toScreenX, toScreenY);
     drawTerrorists(terroristsGfx, state, activeParams, ppu, toScreenX, toScreenY);
     drawJohn(johnGfx, respawnText, actionBadgeText, state, activeParams, ppu, toScreenX, toScreenY);
     drawBullets(bulletsGfx, state, ppu, toScreenX, toScreenY);
@@ -614,59 +601,6 @@ function drawObstacles(
   }
 }
 
-function drawPrediction(
-  gfx: Graphics,
-  state: SimState,
-  params: SimParams,
-  ppu: number,
-  toScreenX: (x: number) => number,
-  toScreenY: (y: number) => number,
-) {
-  gfx.clear();
-  const { john, corridor } = state;
-  if (!john.alive || !john.aiming) return;
-
-  const muzzle = getMuzzlePosition(john, params);
-  const dx = Math.cos(john.aimAngle);
-  const dy = Math.sin(john.aimAngle);
-  const traj = computePistolTrajectory(muzzle.x, muzzle.y, dx, dy, corridor, params.bulletMaxRange);
-
-  const dashLen = 8;
-  const gapLen = 7;
-
-  for (let i = 0; i < traj.points.length - 1; i += 1) {
-    const p0 = traj.points[i];
-    const p1 = traj.points[i + 1];
-    const x0 = toScreenX(p0.x);
-    const y0 = toScreenY(p0.y);
-    const x1 = toScreenX(p1.x);
-    const y1 = toScreenY(p1.y);
-    const segLen = Math.hypot(x1 - x0, y1 - y0);
-    if (segLen < 1) continue;
-    const ux = (x1 - x0) / segLen;
-    const uy = (y1 - y0) / segLen;
-    const color = i === 0 ? 0xffd166 : 0x7ce8ff;
-    const alpha = i === 0 ? 0.85 : 0.72;
-
-    let dist = 0;
-    while (dist < segLen) {
-      const end = Math.min(segLen, dist + dashLen);
-      gfx
-        .moveTo(x0 + ux * dist, y0 + uy * dist)
-        .lineTo(x0 + ux * end, y0 + uy * end)
-        .stroke({ color, width: 2, alpha });
-      dist += dashLen + gapLen;
-    }
-  }
-
-  // Highlight bounce point on reflective surfaces
-  if (traj.reflection) {
-    const rx = toScreenX(traj.reflection.x);
-    const ry = toScreenY(traj.reflection.y);
-    gfx.circle(rx, ry, Math.max(3, 0.008 * ppu)).stroke({ color: 0x7ce8ff, width: 2, alpha: 0.9 });
-  }
-}
-
 function drawBullets(
   gfx: Graphics,
   state: SimState,
@@ -684,9 +618,9 @@ function drawBullets(
     const tailLen = Math.max(8, 0.032 * ppu);
     const tx = bx - ux * tailLen;
     const ty = by + uy * tailLen;
-    const color = b.hasReflected ? 0x7ce8ff : 0xffe07d;
+    const color = b.shotHeight === 'low' ? 0xffb347 : 0xffe07d;
 
-    gfx.moveTo(tx, ty).lineTo(bx, by).stroke({ color, width: 3, alpha: 0.75 });
+    gfx.moveTo(tx, ty).lineTo(bx, by).stroke({ color, width: 3, alpha: 0.8 });
     gfx.circle(bx, by, Math.max(2.5, 0.0055 * ppu)).fill(0xffffff);
     gfx.circle(bx, by, Math.max(3.5, 0.008 * ppu)).stroke({ color, width: 1.5, alpha: 0.9 });
   }
@@ -764,8 +698,9 @@ function drawJohn(
   const cx = toScreenX(john.x);
   const feetY = toScreenY(john.y);
   const w = params.johnWidth * ppu;
-  const h = params.johnHeight * ppu;
-  const dir = john.aiming ? (Math.cos(john.aimAngle) >= 0 ? 1 : -1) : john.facing;
+  const fullH = params.johnHeight * ppu;
+  const h = john.crouching ? fullH * params.crouchHeightFraction : fullH;
+  const dir = john.facing;
 
   // Ground shadow directly beneath John (hidden when climbing mid-stair)
   if (!john.onStairId) {
@@ -817,22 +752,19 @@ function drawJohn(
   // Tank top strap cutout around shoulders
   gfx.rect(cx - torsoW * 0.16, torsoY, torsoW * 0.32, torsoH * 0.18).fill(skin);
 
-  // Aiming arm & pistol
+  // Horizontal arm & pistol (chest height standing, leg height crouched)
   const muzzle = getMuzzlePosition(john, params);
   const muzzleX = toScreenX(muzzle.x);
   const muzzleY = toScreenY(muzzle.y);
-  const gunAngle = john.aiming ? john.aimAngle : dir > 0 ? 0 : Math.PI;
-  const gx = Math.cos(gunAngle);
-  const gy = -Math.sin(gunAngle); // screen Y down
   const armLen = w * 0.42;
   const gunLen = w * 0.48;
   gfx
     .moveTo(muzzleX, muzzleY)
-    .lineTo(muzzleX + gx * armLen, muzzleY + gy * armLen)
+    .lineTo(muzzleX + dir * armLen, muzzleY)
     .stroke({ color: skin, width: Math.max(3, w * 0.16) });
   gfx
-    .moveTo(muzzleX + gx * armLen, muzzleY + gy * armLen)
-    .lineTo(muzzleX + gx * (armLen + gunLen), muzzleY + gy * (armLen + gunLen))
+    .moveTo(muzzleX + dir * armLen, muzzleY)
+    .lineTo(muzzleX + dir * (armLen + gunLen), muzzleY)
     .stroke({ color: 0xc8d2e0, width: Math.max(2.5, w * 0.12) });
 
   // Head
@@ -898,10 +830,11 @@ function drawTerrorists(
 ) {
   gfx.clear();
   const w = params.johnWidth * ppu;
-  const h = params.johnHeight * ppu;
+  const fullH = params.johnHeight * ppu;
 
   for (const t of state.terrorists) {
     if (!t.alive) continue;
+    const h = t.crouching ? fullH * params.crouchHeightFraction : fullH;
     const cx = toScreenX(t.x);
     const feetY = toScreenY(t.y);
     const viewW = params.screenWidth * ppu;
@@ -1009,9 +942,12 @@ function drawDebugOverlay(
   }
 
   // John collider
+  const johnColliderH = state.john.crouching
+    ? params.johnHeight * params.crouchHeightFraction
+    : params.johnHeight;
   const jx = toScreenX(state.john.x - params.johnWidth / 2);
-  const jy = toScreenY(state.john.y + params.johnHeight);
-  gfx.rect(jx, jy, params.johnWidth * ppu, params.johnHeight * ppu).stroke({
+  const jy = toScreenY(state.john.y + johnColliderH);
+  gfx.rect(jx, jy, params.johnWidth * ppu, johnColliderH * ppu).stroke({
     color: 0x00ff9c,
     width: 1.5,
   });
@@ -1021,9 +957,12 @@ function drawDebugOverlay(
   const coneRadiusPx = params.terroristVisionRange * ppu;
   for (const t of state.terrorists) {
     if (!t.alive) continue;
+    const terrColliderH = t.crouching
+      ? params.johnHeight * params.crouchHeightFraction
+      : params.johnHeight;
     const tx = toScreenX(t.x - params.johnWidth / 2);
-    const ty = toScreenY(t.y + params.johnHeight);
-    gfx.rect(tx, ty, params.johnWidth * ppu, params.johnHeight * ppu).stroke({
+    const ty = toScreenY(t.y + terrColliderH);
+    gfx.rect(tx, ty, params.johnWidth * ppu, terrColliderH * ppu).stroke({
       color: t.mode === 'chase' ? 0xff4d5a : t.mode === 'investigate' ? 0xffd166 : 0x6ea8fe,
       width: 1.2,
     });
@@ -1056,9 +995,10 @@ function drawDebugOverlay(
   });
 
   const aliveTerrorists = state.terrorists.filter((t) => t.alive).length;
+  const posture = state.john.crouching ? 'crouch' : 'stand';
   text.text =
     `FPS ${debug.fps.toFixed(0)} | tick ${state.tick} | t ${state.time.toFixed(2)}s | T ${aliveTerrorists}/${state.terrorists.length}\n` +
     `A${state.john.floorIndex + 1} x ${state.john.x.toFixed(3)} y ${state.john.y.toFixed(3)} | ` +
-    `${state.john.onStairId ?? (state.john.grounded ? state.john.standingOnId : 'air')}\n` +
+    `${state.john.onStairId ?? (state.john.grounded ? state.john.standingOnId : 'air')} (${posture})\n` +
     `cam ${state.camera.x.toFixed(2)},${state.camera.y.toFixed(2)} (+${state.camera.lookAhead.toFixed(2)})`;
 }

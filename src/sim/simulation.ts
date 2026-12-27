@@ -1,8 +1,6 @@
 import { buildBuilding, getStairAccessXAtFloor, getStairPositionAtY } from './building.js';
 import {
-  isReflectiveMaterial,
   raycastCorridor,
-  reflectVector,
   segmentIntersectsAabb,
 } from './geometry.js';
 import { DEFAULT_SIM_PARAMS, deriveJumpKinematics, type SimParams } from './params.js';
@@ -139,10 +137,13 @@ export function createSimulation(seed: number, options?: SimulationOptions): Sim
       facing: 1,
       floorIndex: spawnFloorIndex,
       onStairId: null,
+      crouching: false,
       grounded: true,
       standingOnId: 'floor',
       jumpElapsed: 0,
       jumpWasHeld: false,
+      jumpBufferRemaining: 0,
+      coyoteTimeRemaining: 0,
       hp: params.johnMaxHp,
       maxHp: params.johnMaxHp,
       alive: true,
@@ -153,8 +154,6 @@ export function createSimulation(seed: number, options?: SimulationOptions): Sim
       ductTrip: null,
       contextualAction: null,
       pistolCooldown: 0,
-      aiming: false,
-      aimAngle: 0,
       hitFlashRemaining: 0,
       deathX: spawnX,
       deathY: spawnY,
@@ -205,21 +204,24 @@ function findObstacleById(obstacles: readonly Obstacle[], id: string | 'floor' |
 
 function detachFromStair(john: SimState['john'], floorY: number, floorIndex: number): void {
   john.onStairId = null;
+  john.crouching = false;
   john.y = floorY;
   john.vy = 0;
   john.grounded = true;
   john.standingOnId = 'floor';
   john.floorIndex = floorIndex;
+  john.coyoteTimeRemaining = 0;
 }
 
-/** Returns John's muzzle world position used for aim prediction and shot origin. */
+/** Returns John's muzzle world position (chest height standing, leg height crouched). */
 export function getMuzzlePosition(
-  john: SimState['john'],
+  john: Pick<SimState['john'], 'x' | 'y' | 'crouching'>,
   params: SimParams = DEFAULT_SIM_PARAMS,
 ): { x: number; y: number } {
+  const frac = john.crouching ? params.crouchedMuzzleHeightFraction : params.muzzleHeightFraction;
   return {
     x: john.x,
-    y: john.y + params.johnHeight * params.muzzleHeightFraction,
+    y: john.y + params.johnHeight * frac,
   };
 }
 
@@ -240,11 +242,13 @@ export function stepSimulation(
 
   state.events.length = 0;
 
-  // Decrement timers cleanly (with float tolerance so exact 30/120/180 tick limits match spec)
+  // Decrement timers cleanly (with float tolerance so exact tick limits match spec)
   john.pistolCooldown = decrementTimer(john.pistolCooldown, dt);
   john.spawnProtectionRemaining = decrementTimer(john.spawnProtectionRemaining, dt);
   john.transportCooldownRemaining = decrementTimer(john.transportCooldownRemaining, dt);
   john.hitFlashRemaining = decrementTimer(john.hitFlashRemaining, dt);
+  john.jumpBufferRemaining = decrementTimer(john.jumpBufferRemaining, dt);
+  john.coyoteTimeRemaining = decrementTimer(john.coyoteTimeRemaining, dt);
 
   let moveX = 0;
   let moveY = 0;
@@ -253,11 +257,13 @@ export function stepSimulation(
   if (!john.alive) {
     john.vx = 0;
     john.vy = 0;
-    john.aiming = false;
+    john.crouching = false;
     john.onStairId = null;
     john.elevatorTrip = null;
     john.ductTrip = null;
     john.contextualAction = null;
+    john.jumpBufferRemaining = 0;
+    john.coyoteTimeRemaining = 0;
     john.jumpWasHeld = input.jump;
     john.respawnRemaining = Math.max(0, john.respawnRemaining - dt);
     if (john.respawnRemaining <= TIMER_EPS) {
@@ -275,8 +281,11 @@ export function stepSimulation(
       transportHandled = true;
     }
 
-    // 0. Stair attachment check when not currently on a stair or transport
-    if (!transportHandled && !john.onStairId && Math.abs(moveY) > STAIR_INPUT_DEADZONE) {
+    // 0. Stair attachment check (requires predominantly vertical input; prioritizes descending over crouching)
+    const predominantlyVertical =
+      Math.abs(moveY) > STAIR_INPUT_DEADZONE &&
+      Math.abs(moveY) >= Math.abs(moveX) * params.stairAttachVerticalRatio;
+    if (!transportHandled && !john.onStairId && predominantlyVertical) {
       const currentFloorIdx = getActiveFloorIndexForJohn(john.y, building);
       const currentFloorY = currentFloorIdx * building.floorHeight;
       const alignedWithFloor = Math.abs(john.y - currentFloorY) <= STAIR_FLOOR_DETACH_TOL;
@@ -290,6 +299,7 @@ export function stepSimulation(
         const canGoDown = moveY < -STAIR_INPUT_DEADZONE && john.y > stairMinY + EPS;
         if (canGoUp || canGoDown) {
           john.onStairId = candidate.stair.id;
+          john.crouching = false;
           john.x = candidate.accessX;
           john.y = currentFloorY;
           john.grounded = false;
@@ -297,28 +307,37 @@ export function stepSimulation(
           john.vx = 0;
           john.vy = 0;
           john.jumpElapsed = 0;
+          john.jumpBufferRemaining = 0;
+          john.coyoteTimeRemaining = 0;
         }
       }
     }
 
     const activeStair = transportHandled ? null : findStairById(building, john.onStairId);
     if (activeStair) {
-      // Climbing / stopping mid-stair along inclined zigzag flights: no gravity, no jump, silent, aim stays available
+      // Climbing / stopping mid-stair along inclined zigzag flights: no crouch, no gravity, no jump, silent
       const stairMinY = activeStair.bottomFloor * building.floorHeight;
       const stairMaxY = activeStair.topFloor * building.floorHeight;
+      john.crouching = false;
       john.jumpWasHeld = input.jump;
+      john.jumpBufferRemaining = 0;
+      john.coyoteTimeRemaining = 0;
 
       const nearestFloorIdx = getActiveFloorIndexForJohn(john.y, building);
       const nearestFloorY = nearestFloorIdx * building.floorHeight;
       const alignedWithFloor = Math.abs(john.y - nearestFloorY) <= STAIR_FLOOR_DETACH_TOL;
-      const activelyAiming = Boolean(input.aimActive || input.fire);
+      const pullingSidewaysAtLanding =
+        alignedWithFloor &&
+        Math.abs(moveX) > STAIR_INPUT_DEADZONE &&
+        Math.abs(moveX) >= Math.abs(moveY);
 
-      if (Math.abs(moveY) <= STAIR_INPUT_DEADZONE && alignedWithFloor && Math.abs(moveX) > STAIR_INPUT_DEADZONE) {
-        // Step horizontally off the stair onto the aligned floor
+      if (pullingSidewaysAtLanding) {
+        // Step horizontally off the stair onto the aligned landing
         const accessX = getStairAccessXAtFloor(activeStair, nearestFloorIdx);
         if (accessX !== null) {
           john.x = accessX;
         }
+        john.facing = moveX > 0 ? 1 : -1;
         detachFromStair(john, nearestFloorY, nearestFloorIdx);
       } else {
         john.vx = 0;
@@ -327,7 +346,9 @@ export function stepSimulation(
           const targetY = Math.max(stairMinY, Math.min(stairMaxY, john.y + john.vy * dt));
           const pos = getStairPositionAtY(activeStair, targetY, moveY);
           john.x = pos.x;
-          if (!activelyAiming) {
+          if (Math.abs(moveX) > STAIR_INPUT_DEADZONE) {
+            john.facing = moveX > 0 ? 1 : -1;
+          } else {
             john.facing = pos.travelDirX;
           }
           if (targetY >= stairMaxY - EPS) {
@@ -338,8 +359,11 @@ export function stepSimulation(
             john.y = pos.y;
           }
         } else {
-          // Stopped mid-stair
+          // Stopped mid-stair: can turn left/right and fire horizontally
           john.vy = 0;
+          if (Math.abs(moveX) > STAIR_INPUT_DEADZONE) {
+            john.facing = moveX > 0 ? 1 : -1;
+          }
           const pos = getStairPositionAtY(activeStair, john.y, 1);
           john.x = pos.x;
         }
@@ -347,18 +371,24 @@ export function stepSimulation(
     }
 
     if (!transportHandled && !john.onStairId) {
-      // Normal horizontal walking and vertical jumping on the current floor
+      // Normal horizontal walking, crouching, and vertical jumping on the current floor
       const floorIndex = getActiveFloorIndexForJohn(john.y, building);
       const floor = building.floors[floorIndex];
       const floorBaseY = floor.baseY;
       const floorCeilingY = floorBaseY + floor.height;
       const floorObstacles = floor.obstacles;
 
-      john.vx = moveX * params.maxWalkSpeed;
+      // Crouch when holding predominantly downward while grounded outside a stair upper entry
+      john.crouching = john.grounded && moveY < -STAIR_INPUT_DEADZONE && predominantlyVertical;
+      john.vx = john.crouching ? 0 : moveX * params.maxWalkSpeed;
 
       if (Math.abs(moveX) > 0.01) {
         john.facing = moveX > 0 ? 1 : -1;
       }
+
+      const activeJohnHeight = john.crouching
+        ? params.johnHeight * params.crouchHeightFraction
+        : params.johnHeight;
 
       // 1. Horizontal displacement with side collision against obstacles and walls
       const prevX = john.x;
@@ -366,7 +396,7 @@ export function stepSimulation(
 
       if (john.vx !== 0) {
         for (const obs of floorObstacles) {
-          if (!overlapsVertically(john.y, params.johnHeight, obs)) continue;
+          if (!overlapsVertically(john.y, activeJohnHeight, obs)) continue;
           if (john.vx > 0 && prevX + halfW <= obs.x + EPS && nextX + halfW > obs.x) {
             nextX = obs.x - halfW;
           } else if (
@@ -383,23 +413,32 @@ export function stepSimulation(
       nextX = Math.max(halfW, Math.min(floor.width - halfW, nextX));
       john.x = nextX;
 
-      // 2. Check if John walked off the obstacle he was standing on
+      // 2. Check if John walked off the obstacle he was standing on (starts Coyote Time)
       if (john.grounded && john.standingOnId && john.standingOnId !== 'floor') {
         const support = findObstacleById(floorObstacles, john.standingOnId);
         if (!support || !overlapsHorizontally(john.x, halfW, support)) {
           john.grounded = false;
+          john.crouching = false;
           john.standingOnId = null;
           john.vy = 0;
+          john.coyoteTimeRemaining = params.coyoteTimeSec;
         }
       }
 
-      // 3. Jump trigger (no double jump; must be grounded and newly pressed)
+      // 3. Jump trigger with Jump Buffer (~100 ms) and Coyote Time (~80 ms); no double jump
       const jumpPressed = input.jump && !john.jumpWasHeld;
-      if (john.grounded && jumpPressed) {
+      if (jumpPressed) {
+        john.jumpBufferRemaining = params.jumpBufferSec;
+      }
+      const canJump = john.grounded || john.coyoteTimeRemaining > TIMER_EPS;
+      if (canJump && john.jumpBufferRemaining > TIMER_EPS) {
         john.vy = initialVelocity;
         john.grounded = false;
+        john.crouching = false;
         john.standingOnId = null;
         john.jumpElapsed = 0;
+        john.jumpBufferRemaining = 0;
+        john.coyoteTimeRemaining = 0;
       }
       john.jumpWasHeld = input.jump;
 
@@ -447,6 +486,16 @@ export function stepSimulation(
           john.grounded = true;
           john.standingOnId = landedId;
           john.jumpElapsed = 0;
+          john.coyoteTimeRemaining = 0;
+          // If jump was buffered just before landing, trigger it on this landing tick
+          if (john.jumpBufferRemaining > TIMER_EPS) {
+            john.vy = initialVelocity;
+            john.grounded = false;
+            john.crouching = false;
+            john.standingOnId = null;
+            john.jumpElapsed = 0;
+            john.jumpBufferRemaining = 0;
+          }
         } else {
           john.y = nextY;
           john.vy = nextVy;
@@ -460,24 +509,11 @@ export function stepSimulation(
       state.corridor = corridorForFloor(building.floors[john.floorIndex]);
     }
 
-    // 5. Manual 360° aim, cancel, and pistol fire (never reduces walk speed; available on stairs; disabled during travel)
-    if (john.ductTrip || (john.elevatorTrip && john.elevatorTrip.phase !== 'selecting')) {
-      john.aiming = false;
-    } else if (input.aimCancel) {
-      john.aiming = false;
-    } else {
-      if (typeof input.aimAngle === 'number' && Number.isFinite(input.aimAngle)) {
-        john.aimAngle = input.aimAngle;
-      }
-      if (input.aimActive) {
-        john.aiming = true;
-      }
-      if (input.fire) {
-        john.aiming = false;
-        tryFirePistol(state, params);
-      } else if (!input.aimActive) {
-        john.aiming = false;
-      }
+    // 5. Horizontal pistol fire (never reduces walk speed; available standing, crouched, airborne, and on stairs; disabled during travel)
+    const inBlockedTransport =
+      Boolean(john.ductTrip) || (john.elevatorTrip !== null && john.elevatorTrip.phase !== 'selecting');
+    if (!inBlockedTransport && input.fire) {
+      tryFirePistol(state, params);
     }
 
     john.contextualAction = getContextualAction(state, params);
@@ -493,16 +529,10 @@ export function stepSimulation(
   stepTerrorists(state, dt, params);
 
   // 7. Smooth camera with directional lookahead (X) and 3-floor vertical centering (Y)
-  const aimLook =
-    john.alive && john.aiming
-      ? Math.cos(john.aimAngle) * params.cameraLookAheadDistance
-      : null;
   const targetLookAhead =
-    aimLook !== null
-      ? aimLook
-      : Math.abs(moveX) > 0.01
-        ? moveX * params.cameraLookAheadDistance
-        : john.facing * params.cameraLookAheadDistance * 0.5;
+    !john.crouching && Math.abs(moveX) > 0.01
+      ? moveX * params.cameraLookAheadDistance
+      : john.facing * params.cameraLookAheadDistance * 0.5;
   const lookAheadAlpha = 1 - Math.exp(-params.cameraLookAheadSmoothRate * dt);
   camera.lookAhead += (targetLookAhead - camera.lookAhead) * lookAheadAlpha;
 
@@ -546,9 +576,12 @@ function respawnJohn(state: SimState, params: SimParams): void {
   john.vy = 0;
   john.floorIndex = spot.floorIndex;
   john.onStairId = null;
+  john.crouching = false;
   john.grounded = true;
   john.standingOnId = 'floor';
   john.jumpElapsed = 0;
+  john.jumpBufferRemaining = 0;
+  john.coyoteTimeRemaining = 0;
   john.hp = john.maxHp;
   john.alive = true;
   john.respawnRemaining = 0;
@@ -557,7 +590,6 @@ function respawnJohn(state: SimState, params: SimParams): void {
   john.elevatorTrip = null;
   john.ductTrip = null;
   john.pistolCooldown = 0;
-  john.aiming = false;
   john.hitFlashRemaining = 0;
   state.corridor = corridorForFloor(floor);
   john.contextualAction = getContextualAction(state, params);
@@ -568,9 +600,9 @@ function tryFirePistol(state: SimState, params: SimParams): void {
   const { john } = state;
   if (!john.alive || john.pistolCooldown > TIMER_EPS) return;
 
-  const angle = john.aimAngle;
-  const dx = Math.cos(angle);
-  const dy = Math.sin(angle);
+  const dx = john.facing;
+  const angle = dx > 0 ? 0 : Math.PI;
+  const shotHeight = john.crouching ? 'low' : 'high';
   const muzzle = getMuzzlePosition(john, params);
   const muzzleX = muzzle.x;
   const muzzleY = muzzle.y;
@@ -585,13 +617,12 @@ function tryFirePistol(state: SimState, params: SimParams): void {
     x: muzzleX,
     y: muzzleY,
     vx: dx * params.bulletSpeed,
-    vy: dy * params.bulletSpeed,
+    vy: 0,
     remainingRange: params.bulletMaxRange,
-    bouncesRemaining: 1,
-    hasReflected: false,
+    shotHeight,
   };
   state.bullets.push(bullet);
-  state.events.push({ type: 'shot', ownerId: 'john', x: muzzleX, y: muzzleY, angle });
+  state.events.push({ type: 'shot', ownerId: 'john', x: muzzleX, y: muzzleY, angle, shotHeight });
   emitNoise(state, 'pistol', john.floorIndex, muzzleX);
 }
 
@@ -637,6 +668,7 @@ function stepBullets(state: SimState, dt: number, params: SimParams): void {
         kind: 'john' | 'terrorist',
         targetX: number,
         targetY: number,
+        targetHeight: number,
         terroristIdx: number,
         currentBest: HitCandidate | null,
       ): HitCandidate | null => {
@@ -648,7 +680,7 @@ function stepBullets(state: SimState, dt: number, params: SimParams): void {
           targetX - halfW,
           targetY,
           targetX + halfW,
-          targetY + params.johnHeight,
+          targetY + targetHeight,
         );
         if (t !== null && (!currentBest || t < currentBest.t)) {
           return {
@@ -662,15 +694,18 @@ function stepBullets(state: SimState, dt: number, params: SimParams): void {
         return currentBest;
       };
 
-      if (john.alive && !isJohnHiddenInTransport(john) && (b.ownerId !== 'john' || b.hasReflected)) {
-        bestHit = checkTarget('john', john.x, john.y, -1, bestHit);
+      const crouchH = params.johnHeight * params.crouchHeightFraction;
+      if (john.alive && !isJohnHiddenInTransport(john) && b.ownerId !== 'john') {
+        const johnH = john.crouching ? crouchH : params.johnHeight;
+        bestHit = checkTarget('john', john.x, john.y, johnH, -1, bestHit);
       }
 
       for (let i = 0; i < terrorists.length; i += 1) {
         const terr = terrorists[i];
         if (!terr.alive) continue;
-        if (b.ownerId === terr.id && !b.hasReflected) continue;
-        bestHit = checkTarget('terrorist', terr.x, terr.y, i, bestHit);
+        if (b.ownerId === terr.id) continue;
+        const terrH = terr.crouching ? crouchH : params.johnHeight;
+        bestHit = checkTarget('terrorist', terr.x, terr.y, terrH, i, bestHit);
       }
 
       if (bestHit) {
@@ -729,30 +764,13 @@ function stepBullets(state: SimState, dt: number, params: SimParams): void {
         b.y = geoHit.y;
         b.remainingRange -= geoHit.distance;
         distLeft -= geoHit.distance;
-
-        if (!isReflectiveMaterial(geoHit.material) || b.bouncesRemaining <= 0) {
-          state.events.push({
-            type: 'absorb',
-            x: geoHit.x,
-            y: geoHit.y,
-            material: geoHit.material,
-          });
-          alive = false;
-        } else {
-          const refl = reflectVector(dx, dy, geoHit.nx, geoHit.ny);
-          b.vx = refl.x * speed;
-          b.vy = refl.y * speed;
-          b.x += geoHit.nx * 1e-5;
-          b.y += geoHit.ny * 1e-5;
-          b.bouncesRemaining -= 1;
-          b.hasReflected = true;
-          state.events.push({
-            type: 'ricochet',
-            x: geoHit.x,
-            y: geoHit.y,
-            material: geoHit.material,
-          });
-        }
+        state.events.push({
+          type: 'absorb',
+          x: geoHit.x,
+          y: geoHit.y,
+          material: geoHit.material,
+        });
+        alive = false;
       } else {
         b.x = endX;
         b.y = endY;
@@ -773,7 +791,7 @@ function stepBullets(state: SimState, dt: number, params: SimParams): void {
   // Apply simultaneous deaths after processing all bullets for this tick
   if (deadJohnPending.hit && john.alive) {
     john.alive = false;
-    john.aiming = false;
+    john.crouching = false;
     john.vx = 0;
     john.vy = 0;
     john.respawnRemaining = params.respawnDelaySec;

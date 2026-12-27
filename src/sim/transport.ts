@@ -9,7 +9,7 @@ import type {
   SimState,
 } from './types.js';
 
-export const STAIR_FLOOR_DETACH_TOL = 0.025;
+export const STAIR_FLOOR_DETACH_TOL = 0.05;
 
 /**
  * Returns true while John is inside a closed elevator ('traveling' or 'arriving')
@@ -177,7 +177,7 @@ export function tryStartTransport(
     john.vy = 0;
     john.grounded = true;
     john.standingOnId = 'floor';
-    john.aiming = false;
+    john.crouching = false;
     john.ductTrip = {
       fromFloor: floor.index,
       targetFloor: duct.targetFloorIndex,
@@ -231,13 +231,13 @@ export function stepElevatorTrip(
       trip.targetFloor = target;
       trip.phaseDuration = params.elevatorCloseDurationSec;
       trip.phaseRemaining = params.elevatorCloseDurationSec;
-      john.aiming = false;
+      john.crouching = false;
     }
     return true;
   }
 
-  // Cannot aim or fire while doors are closing, traveling, or waiting to open
-  john.aiming = false;
+  // Cannot fire while doors are closing, traveling, or waiting to open
+  john.crouching = false;
   trip.phaseRemaining = decrementTimer(trip.phaseRemaining, dt);
 
   if (trip.phase === 'closing') {
@@ -331,7 +331,7 @@ export function stepDuctTrip(
 
   john.vx = 0;
   john.vy = 0;
-  john.aiming = false;
+  john.crouching = false;
   john.jumpWasHeld = input.jump;
 
   trip.remaining = decrementTimer(trip.remaining, dt);

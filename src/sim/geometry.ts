@@ -1,4 +1,4 @@
-import type { CorridorState, Obstacle, RayHit, SurfaceMaterial, TrajectoryResult, Vec2 } from './types.js';
+import type { CorridorState, Obstacle, RayHit, SurfaceMaterial } from './types.js';
 
 const EPS = 1e-7;
 
@@ -7,18 +7,6 @@ export function getObstacleMaterial(obstacle: Obstacle): SurfaceMaterial {
   if (obstacle.kind === 'metal_crate') return 'metal';
   if (obstacle.kind === 'closed_door') return 'closed_door';
   return 'wood';
-}
-
-export function isReflectiveMaterial(material: SurfaceMaterial): boolean {
-  return material !== 'wood';
-}
-
-export function reflectVector(dx: number, dy: number, nx: number, ny: number): Vec2 {
-  const dot = dx * nx + dy * ny;
-  return {
-    x: dx - 2 * dot * nx,
-    y: dy - 2 * dot * ny,
-  };
 }
 
 function intersectRayAabb(
@@ -215,58 +203,4 @@ export function segmentIntersectsAabb(
   }
 
   return tMin >= 0 && tMin <= 1 ? tMin : null;
-}
-
-/**
- * Computes the expected pistol path including at most one geometric reflection.
- * Ignores characters.
- */
-export function computePistolTrajectory(
-  originX: number,
-  originY: number,
-  rawDirX: number,
-  rawDirY: number,
-  corridor: CorridorState,
-  maxRange: number,
-): TrajectoryResult {
-  const len = Math.hypot(rawDirX, rawDirY);
-  if (len < EPS || maxRange <= 0) {
-    return {
-      points: [{ x: originX, y: originY }],
-      reflection: null,
-      endReason: 'range',
-    };
-  }
-
-  const dx = rawDirX / len;
-  const dy = rawDirY / len;
-  const points: Vec2[] = [{ x: originX, y: originY }];
-
-  const firstHit = raycastCorridor(originX, originY, dx, dy, maxRange, corridor);
-  if (!firstHit) {
-    points.push({ x: originX + dx * maxRange, y: originY + dy * maxRange });
-    return { points, reflection: null, endReason: 'range' };
-  }
-
-  points.push({ x: firstHit.x, y: firstHit.y });
-  if (!isReflectiveMaterial(firstHit.material)) {
-    return { points, reflection: null, endReason: 'absorbed' };
-  }
-
-  const remaining = maxRange - firstHit.distance;
-  if (remaining <= EPS) {
-    return { points, reflection: firstHit, endReason: 'range' };
-  }
-
-  const refl = reflectVector(dx, dy, firstHit.nx, firstHit.ny);
-  const startX = firstHit.x + firstHit.nx * 1e-5;
-  const startY = firstHit.y + firstHit.ny * 1e-5;
-  const secondHit = raycastCorridor(startX, startY, refl.x, refl.y, remaining, corridor);
-  if (!secondHit) {
-    points.push({ x: startX + refl.x * remaining, y: startY + refl.y * remaining });
-    return { points, reflection: firstHit, endReason: 'range' };
-  }
-
-  points.push({ x: secondHit.x, y: secondHit.y });
-  return { points, reflection: firstHit, endReason: 'reflected_end' };
 }

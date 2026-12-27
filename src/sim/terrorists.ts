@@ -16,6 +16,10 @@ const EPS = 1e-6;
 export const TIMER_EPS = 1e-7;
 const DEG_TO_RAD = Math.PI / 180;
 
+function getCharacterHeight(crouching: boolean, params: SimParams): number {
+  return crouching ? params.johnHeight * params.crouchHeightFraction : params.johnHeight;
+}
+
 function randFloat(state: SimState, min: number, max: number): number {
   const next = nextRandom(state.rngState);
   state.rngState = next.state;
@@ -42,7 +46,8 @@ function getClampedTargetY(
   floor: FloorState,
   params: SimParams,
 ): number {
-  const rawTargetY = john.y + params.johnHeight * params.muzzleHeightFraction;
+  const frac = john.crouching ? params.crouchedMuzzleHeightFraction : params.muzzleHeightFraction;
+  const rawTargetY = john.y + params.johnHeight * frac;
   return Math.max(floor.baseY + 0.02, Math.min(floor.baseY + floor.height - 0.02, rawTargetY));
 }
 
@@ -170,6 +175,8 @@ export function createTerrorists(
       y: floor.baseY,
       vx: 0,
       facing,
+      crouching: false,
+      openingShotFired: false,
       floorIndex,
       patrolMinX: bounds.minX,
       patrolMaxX: bounds.maxX,
@@ -194,12 +201,13 @@ export function createTerrorists(
 }
 
 export function getTerroristMuzzle(
-  t: Pick<TerroristState, 'x' | 'y'>,
+  t: Pick<TerroristState, 'x' | 'y' | 'crouching'>,
   params: SimParams = DEFAULT_SIM_PARAMS,
 ): { x: number; y: number } {
+  const frac = t.crouching ? params.crouchedMuzzleHeightFraction : params.muzzleHeightFraction;
   return {
     x: t.x,
-    y: t.y + params.johnHeight * params.muzzleHeightFraction,
+    y: t.y + params.johnHeight * frac,
   };
 }
 
@@ -318,6 +326,7 @@ export function hasAllyInLineOfFire(
 
   for (const ally of terrorists) {
     if (!ally.alive || ally.id === shooter.id || ally.floorIndex !== shooter.floorIndex) continue;
+    const allyHeight = getCharacterHeight(ally.crouching, params);
     const hitT = segmentIntersectsAabb(
       origin.x,
       origin.y,
@@ -326,7 +335,7 @@ export function hasAllyInLineOfFire(
       ally.x - halfW,
       ally.y,
       ally.x + halfW,
-      ally.y + params.johnHeight,
+      ally.y + allyHeight,
     );
     if (hitT !== null) return true;
   }
@@ -336,14 +345,12 @@ export function hasAllyInLineOfFire(
 function fireTerroristPistol(
   state: SimState,
   t: TerroristState,
-  angle: number,
   params: SimParams,
 ): void {
   const muzzle = getTerroristMuzzle(t, params);
-  const errRad = randFloat(state, -params.terroristAimErrorDeg, params.terroristAimErrorDeg) * DEG_TO_RAD;
-  const finalAngle = angle + errRad;
-  const dx = Math.cos(finalAngle);
-  const dy = Math.sin(finalAngle);
+  const dx = t.facing;
+  const finalAngle = dx > 0 ? 0 : Math.PI;
+  const shotHeight = t.crouching ? 'low' : 'high';
 
   state.bullets.push({
     id: state.nextBulletId++,
@@ -351,12 +358,18 @@ function fireTerroristPistol(
     x: muzzle.x,
     y: muzzle.y,
     vx: dx * params.bulletSpeed,
-    vy: dy * params.bulletSpeed,
+    vy: 0,
     remainingRange: params.bulletMaxRange,
-    bouncesRemaining: 1,
-    hasReflected: false,
+    shotHeight,
   });
-  state.events.push({ type: 'shot', ownerId: t.id, x: muzzle.x, y: muzzle.y, angle: finalAngle });
+  state.events.push({
+    type: 'shot',
+    ownerId: t.id,
+    x: muzzle.x,
+    y: muzzle.y,
+    angle: finalAngle,
+    shotHeight,
+  });
   emitNoise(state, 'pistol', t.floorIndex, muzzle.x);
 }
 
@@ -527,6 +540,8 @@ export function stepTerrorists(
         t.patrolMaxX = spot.maxX;
         t.vx = 0;
         t.facing = randFloat(state, 0, 1) < 0.5 ? -1 : 1;
+        t.crouching = false;
+        t.openingShotFired = false;
         t.hp = t.maxHp;
         t.alive = true;
         t.respawnRemaining = 0;
@@ -554,6 +569,8 @@ export function stepTerrorists(
       t.lastKnownX = Math.max(t.patrolMinX, Math.min(t.patrolMaxX, john.x));
 
       if (!wasChasing) {
+        t.crouching = false;
+        t.openingShotFired = false;
         t.windingUp = true;
         t.windupRemaining = randFloat(
           state,
@@ -567,9 +584,14 @@ export function stepTerrorists(
         t.facing = john.x >= t.x ? 1 : -1;
       }
 
-      // Chase horizontally at 100% speed within reachable floor bounds
+      // Adapt posture: first shot in an encounter is always standing (high shot).
+      // If John remains crouched and visible after that opening shot, crouch to fire low shots.
+      // Stand back up immediately if John stands up.
+      t.crouching = t.openingShotFired && john.crouching;
+
+      // Chase horizontally at 100% speed while standing; immobile while crouched
       const dxToJohn = john.x - t.x;
-      if (Math.abs(dxToJohn) > params.johnWidth * 0.6) {
+      if (!t.crouching && Math.abs(dxToJohn) > params.johnWidth * 0.6) {
         const dir = dxToJohn >= 0 ? 1 : -1;
         const nextX = t.x + dir * chaseSpeed * dt;
         const clamped = Math.max(t.patrolMinX, Math.min(t.patrolMaxX, nextX));
@@ -579,11 +601,9 @@ export function stepTerrorists(
         t.vx = 0;
       }
 
-      // Combat: initial reaction windup (0.4..0.8 s), then 1.2 s interval between pistol shots
-      const muzzle = getTerroristMuzzle(t, params);
-      const targetY = getClampedTargetY(john, floor, params);
-      const aimAngle = Math.atan2(targetY - muzzle.y, john.x - muzzle.x);
-      const targetDist = Math.hypot(john.x - muzzle.x, targetY - muzzle.y);
+      // Combat: initial reaction windup (0.4..0.8 s), then 1.2 s interval between strictly horizontal pistol shots
+      const aimAngle = t.facing > 0 ? 0 : Math.PI;
+      const targetDist = Math.abs(john.x - t.x);
 
       if (t.windingUp) {
         t.windupRemaining = decrementTimer(t.windupRemaining, dt);
@@ -592,16 +612,19 @@ export function stepTerrorists(
         ? t.windupRemaining <= TIMER_EPS
         : t.fireCooldown <= TIMER_EPS;
       if (readyToFire && !hasAllyInLineOfFire(t, aimAngle, terrorists, floor, targetDist, params)) {
-        fireTerroristPistol(state, t, aimAngle, params);
+        fireTerroristPistol(state, t, params);
+        t.openingShotFired = true;
         t.windingUp = false;
         t.fireCooldown = params.terroristPistolCooldownSec;
       }
       continue;
     }
 
-    // Lost visual contact with John
+    // Lost visual contact with John: stand back up and reset opening shot state
     if (t.mode === 'chase') {
       t.mode = 'investigate';
+      t.crouching = false;
+      t.openingShotFired = false;
       t.windingUp = false;
       t.investigateRemaining = params.terroristInvestigateWaitSec;
     }

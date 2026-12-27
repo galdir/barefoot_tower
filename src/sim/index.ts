@@ -17,11 +17,8 @@ export {
 } from './building.js';
 export { buildDefaultCorridorObstacles } from './corridor.js';
 export {
-  computePistolTrajectory,
   getObstacleMaterial,
-  isReflectiveMaterial,
   raycastCorridor,
-  reflectVector,
   segmentIntersectsAabb,
 } from './geometry.js';
 export { nextRandom, normalizeSeed } from './rng.js';
@@ -84,11 +81,11 @@ export {
   type RayHit,
   type SimEvent,
   type SimState,
+  type ShotHeight,
   type StairFlight,
   type StairShaft,
   type SurfaceMaterial,
   type TerroristAiMode,
   type TerroristState,
-  type TrajectoryResult,
   type Vec2,
 } from './types.js';

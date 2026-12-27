@@ -290,7 +290,7 @@ describe('Terroristas e combate contra IA — percepção, perseguição e audi�
 });
 
 describe('Terroristas e combate contra IA — combate, fogo amigo e reposições', () => {
-  it('prepara o disparo por 0,4 a 0,8 s, dispara a cada 1,2 s com erro de até ±6° e evita aliado na linha direta', () => {
+  it('prepara o disparo por 0,4 a 0,8 s, dispara a cada 1,2 s estritamente na horizontal e evita aliado na linha direta', () => {
     const sim = createSimulation(303, {
       spawnFloor: 0,
       spawnX: 1.0,
@@ -339,10 +339,9 @@ describe('Terroristas e combate contra IA — combate, fogo amigo e reposições
     expect(intervalSec).toBeGreaterThanOrEqual(1.2 - 0.02);
     expect(intervalSec).toBeLessThanOrEqual(1.2 + 0.04);
 
-    // Shot angles must be within +/- 6 degrees of horizontal
-    const maxErrRad = (6.05 * Math.PI) / 180;
+    // All terrorist shots are strictly horizontal (0° vertical deviation)
     for (const a of shotAngles) {
-      expect(Math.abs(a)).toBeLessThanOrEqual(maxErrRad);
+      expect(a).toBe(0);
     }
 
     // Now place ally directly in front of shooter between shooter and John and verify stepSimulation holds fire
@@ -361,6 +360,52 @@ describe('Terroristas e combate contra IA — combate, fogo amigo e reposições
       }
     }
     expect(firedWhileBlocked).toBe(false);
+  });
+
+  it('atira em pé no primeiro disparo (tiro alto), agacha se o John permanecer agachado no aberto e levanta quando John levanta', () => {
+    const sim = createSimulation(310, {
+      spawnFloor: 0,
+      spawnX: 1.0,
+      terroristCount: 1,
+      obstacles: [],
+    });
+    const t = sim.terrorists[0];
+    placeTerrorist(t, 0, 0.5, 1, {
+      patrolMinX: 0.5,
+      patrolMaxX: 0.5,
+      pauseRemaining: 0,
+      mode: 'patrol',
+    });
+    sim.john.spawnProtectionRemaining = 0;
+    sim.john.hp = 10;
+    sim.john.maxHp = 10;
+
+    // Hold crouch from the very start: first shot MUST still be standing ('high')
+    let firstShotHeight: string | null = null;
+    let secondShotHeight: string | null = null;
+    for (let i = 0; i < 160; i += 1) {
+      stepSimulation(sim, { moveX: 0, moveY: -1, jump: false }, DEFAULT_SIM_PARAMS);
+      for (const ev of sim.events) {
+        if (ev.type === 'shot' && ev.ownerId === t.id) {
+          if (firstShotHeight === null) {
+            firstShotHeight = ev.shotHeight;
+          } else if (secondShotHeight === null) {
+            secondShotHeight = ev.shotHeight;
+          }
+        }
+      }
+      if (secondShotHeight !== null) break;
+    }
+    expect(firstShotHeight).toBe('high');
+    expect(secondShotHeight).toBe('low');
+    expect(t.crouching).toBe(true);
+    // Let the second (low) shot finish traveling to hit crouched John
+    stepTicks(sim, 25, { moveX: 0, moveY: -1, jump: false });
+    expect(sim.john.hp).toBe(9); // first high shot missed, second low shot hit!
+
+    // John stands up: terrorist immediately stands back up
+    stepSimulation(sim, { moveX: 0, moveY: 0, jump: false }, DEFAULT_SIM_PARAMS);
+    expect(t.crouching).toBe(false);
   });
 
   it('permite abate póstumo por bala disparada antes da morte do terrorista', () => {
@@ -386,8 +431,7 @@ describe('Terroristas e combate contra IA — combate, fogo amigo e reposições
         vx: DEFAULT_SIM_PARAMS.bulletSpeed,
         vy: 0,
         remainingRange: 1.5,
-        bouncesRemaining: 1,
-        hasReflected: false,
+        shotHeight: 'high',
       },
       {
         id: sim.nextBulletId++,
@@ -397,8 +441,7 @@ describe('Terroristas e combate contra IA — combate, fogo amigo e reposições
         vx: -DEFAULT_SIM_PARAMS.bulletSpeed,
         vy: 0,
         remainingRange: 1.5,
-        bouncesRemaining: 1,
-        hasReflected: false,
+        shotHeight: 'high',
       },
     );
 
@@ -450,7 +493,7 @@ describe('Terroristas e combate contra IA — combate, fogo amigo e reposições
     }
   });
 
-  it('permite fogo amigo acidental via ricochete', () => {
+  it('permite fogo amigo acidental quando um aliado entra na linha de tiro após o disparo', () => {
     const sim = createSimulation(304, {
       spawnFloor: 4,
       terroristCount: 2,
@@ -460,38 +503,32 @@ describe('Terroristas e combate contra IA — combate, fogo amigo e reposições
     (shooter as { floorIndex: number }).floorIndex = 0;
     shooter.y = 0;
     shooter.x = 0.25;
-    shooter.facing = -1;
+    shooter.facing = 1;
     shooter.pauseRemaining = 10;
 
     (ally as { floorIndex: number }).floorIndex = 0;
     ally.y = 0;
     ally.x = 0.55;
-    ally.facing = 1;
+    ally.facing = -1;
     ally.pauseRemaining = 10;
 
     const muzzle = getTerroristMuzzle(shooter, DEFAULT_SIM_PARAMS);
-    // Bullet angled up-right bounces off the ceiling over the shooter and hits the ally
-    const ceilY = DEFAULT_SIM_PARAMS.floorHeight;
-    const dx = ally.x - muzzle.x;
-    const dy = (ceilY - muzzle.y) + (ceilY - muzzle.y); // mirror across ceiling
-    const len = Math.hypot(dx, dy);
     sim.bullets.push({
       id: sim.nextBulletId++,
       ownerId: shooter.id,
       x: muzzle.x,
       y: muzzle.y,
-      vx: (dx / len) * DEFAULT_SIM_PARAMS.bulletSpeed,
-      vy: (dy / len) * DEFAULT_SIM_PARAMS.bulletSpeed,
+      vx: DEFAULT_SIM_PARAMS.bulletSpeed,
+      vy: 0,
       remainingRange: DEFAULT_SIM_PARAMS.bulletMaxRange,
-      bouncesRemaining: 1,
-      hasReflected: false,
+      shotHeight: 'high',
     });
 
-    stepTicks(sim, 40);
+    stepTicks(sim, 30);
     expect(ally.hp).toBe(2);
   });
 
-  it('permite tiros do John e contra ele na escada inclinada e projéteis atravessam os degraus', () => {
+  it('permite tiros horizontais do John e contra ele na escada inclinada e projéteis atravessam os degraus', () => {
     const stairEntryX = 0.44;
     const sim = createSimulation(305, {
       spawnFloor: 0,
@@ -514,12 +551,15 @@ describe('Terroristas e combate contra IA — combate, fogo amigo e reposições
     expect(sim.john.x).toBeLessThan(stairEntryX);
     expect(sim.john.y).toBeGreaterThan(0);
 
-    // John sees and shoots terrorist on floor 0 while on stair (bullet traverses stair steps unobstructed)
+    // Turn right and fire horizontally at terrorist on floor 0 while on stair (bullet traverses stair steps unobstructed)
     stepSimulation(
       sim,
-      { moveX: 0, moveY: 0, jump: false, fire: true, aimAngle: -0.05 },
+      { moveX: 1, moveY: 0, jump: false, fire: true },
       DEFAULT_SIM_PARAMS,
     );
+    expect(sim.john.facing).toBe(1);
+    expect(sim.bullets).toHaveLength(1);
+    expect(sim.bullets[0].vy).toBe(0);
     stepTicks(sim, 25);
     expect(t.hp).toBeLessThan(3);
 
@@ -584,8 +624,7 @@ describe('Terroristas e combate contra IA — combate, fogo amigo e reposições
         vx: DEFAULT_SIM_PARAMS.bulletSpeed,
         vy: 0,
         remainingRange: 1.5,
-        bouncesRemaining: 1,
-        hasReflected: false,
+        shotHeight: 'high',
       },
       {
         id: sim.nextBulletId++,
@@ -595,8 +634,7 @@ describe('Terroristas e combate contra IA — combate, fogo amigo e reposições
         vx: -DEFAULT_SIM_PARAMS.bulletSpeed,
         vy: 0,
         remainingRange: 1.5,
-        bouncesRemaining: 1,
-        hasReflected: false,
+        shotHeight: 'high',
       },
     );
 
