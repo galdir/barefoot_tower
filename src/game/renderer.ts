@@ -931,9 +931,12 @@ function drawTerrorists(
 
   for (const t of state.terrorists) {
     if (!t.alive) continue;
-    const h = t.crouching ? fullH * params.crouchHeightFraction : fullH;
+    const telegraphingJump = t.jumpShotTelegraphRemaining > 0;
+    const baseH = t.crouching ? fullH * params.crouchHeightFraction : fullH;
+    const h = telegraphingJump ? baseH * 0.86 : baseH;
     const cx = toScreenX(t.x);
     const feetY = toScreenY(t.y);
+    const floorBaseY = state.building.floors[t.floorIndex].baseY;
     const viewW = params.screenWidth * ppu;
     if (cx < -w * 2 || cx > viewW + w * 2) continue;
     const dir = t.facing;
@@ -942,10 +945,13 @@ function drawTerrorists(
     const stunShake = staggered ? Math.sin(state.time * 42 + t.x * 10) * 2.5 : 0;
     const drawCx = cx + stunShake;
 
-    // Ground shadow
-    gfx.ellipse(drawCx, feetY + 2, w * 0.52, Math.max(2, w * 0.13)).fill({
+    // Ground shadow stays anchored on the floor slab during jump-shots
+    const lift = Math.max(0, t.y - floorBaseY);
+    const shadowScale = Math.max(0.45, 1 - lift / (params.johnHeight * 1.6));
+    const shadowY = toScreenY(floorBaseY);
+    gfx.ellipse(drawCx, shadowY + 2, w * 0.52 * shadowScale, Math.max(2, w * 0.13 * shadowScale)).fill({
       color: 0x000000,
-      alpha: 0.32,
+      alpha: 0.32 * shadowScale,
     });
 
     const isMoving = Math.abs(t.vx) > 0.02;
@@ -990,7 +996,7 @@ function drawTerrorists(
     // Weapon arm & pistol
     const muzzle = getTerroristMuzzle(t, params);
     const muzzleX = toScreenX(muzzle.x) + stunShake;
-    const muzzleY = toScreenY(muzzle.y);
+    const muzzleY = toScreenY(muzzle.y) + (telegraphingJump ? baseH * 0.1 : 0);
     const armLen = w * 0.4;
     const gunLen = w * 0.46;
     gfx
@@ -1027,11 +1033,28 @@ function drawTerrorists(
       }
     }
 
+    // Visual jump-shot telegraph (legible even without audio): upward chevron + coil pulse
+    if (telegraphingJump) {
+      const pulse = 0.5 + 0.5 * Math.sin(state.time * 36);
+      const chevronY = headY - 8 - pulse * 4;
+      const cw = Math.max(5, w * 0.26);
+      gfx
+        .moveTo(drawCx - cw, chevronY + 5)
+        .lineTo(drawCx, chevronY)
+        .lineTo(drawCx + cw, chevronY + 5)
+        .stroke({ color: 0xffd166, width: 2.5, alpha: 0.8 + pulse * 0.2 });
+      gfx.ellipse(drawCx, shadowY + 1, w * (0.48 + pulse * 0.12), 2.5).stroke({
+        color: 0xffd166,
+        width: 1.5,
+        alpha: 0.65,
+      });
+    }
+
     // Subtle windup indicator flash at muzzle right before firing (no health bars)
-    if (t.windingUp) {
+    if (t.windingUp || telegraphingJump || (t.jumpShotActive && !t.jumpShotFired)) {
       gfx.circle(muzzleX + dir * (armLen + gunLen), muzzleY, Math.max(2.5, w * 0.12)).fill({
         color: 0xffd166,
-        alpha: 0.75,
+        alpha: t.jumpShotActive ? 0.95 : 0.75,
       });
     }
   }

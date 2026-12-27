@@ -276,6 +276,11 @@ export function createTerrorists(
       fireCooldown: 0,
       hitFlashRemaining: 0,
       staggerRemaining: 0,
+      jumpShotTelegraphRemaining: 0,
+      jumpShotElapsed: 0,
+      jumpShotActive: false,
+      jumpShotFired: false,
+      jumpShotCooldown: 0,
       vest: hasVest ? params.vestMaxDurability : 0,
       deathX: clampedX,
       deathY: floor.baseY,
@@ -615,6 +620,47 @@ function processNoises(
   }
 }
 
+export function resetJumpShot(t: TerroristState, floorBaseY: number): void {
+  t.jumpShotTelegraphRemaining = 0;
+  t.jumpShotElapsed = 0;
+  t.jumpShotActive = false;
+  t.jumpShotFired = false;
+  t.y = floorBaseY;
+}
+
+/**
+ * Checks whether a terrorist's horizontal shot from the jump-shot apex height
+ * would be blocked by an ally or solid obstacle before reaching `targetDist`.
+ */
+function checkApexLineOfFire(
+  shooter: TerroristState,
+  angle: number,
+  terrorists: readonly TerroristState[],
+  floor: FloorState,
+  targetDist: number,
+  params: SimParams,
+): { allyBlocked: boolean; obstacleBlocked: boolean } {
+  const apexProbe: TerroristState = {
+    ...shooter,
+    y: floor.baseY + params.terroristJumpShotApexHeight,
+    crouching: false,
+  };
+  return checkLineOfFire(apexProbe, angle, terrorists, floor, targetDist, params);
+}
+
+/**
+ * Checks whether John is standing/crouching on an elevated platform above the
+ * terrorist's standing horizontal line of fire (e.g. wood or metal crate, NOT a desk).
+ */
+function isJohnOnElevatedPlatform(
+  john: JohnState,
+  floor: FloorState,
+  params: SimParams,
+): boolean {
+  const standingMuzzleY = floor.baseY + params.johnHeight * params.muzzleHeightFraction;
+  return john.grounded && john.y > standingMuzzleY + EPS;
+}
+
 export function stepTerrorists(
   state: SimState,
   dt: number,
@@ -639,6 +685,7 @@ export function stepTerrorists(
   for (const t of terrorists) {
     t.hitFlashRemaining = decrementTimer(t.hitFlashRemaining, dt);
     t.fireCooldown = decrementTimer(t.fireCooldown, dt);
+    t.jumpShotCooldown = decrementTimer(t.jumpShotCooldown, dt);
 
     if (!t.alive) {
       t.vx = 0;
@@ -667,12 +714,15 @@ export function stepTerrorists(
         t.fireCooldown = 0;
         t.hitFlashRemaining = 0;
         t.staggerRemaining = 0;
+        resetJumpShot(t, floor.baseY);
+        t.jumpShotCooldown = 0;
         t.vest = randFloat(state, 0, 1) < params.vestSpawnChance ? params.vestMaxDurability : 0;
         state.events.push({ type: 'respawn', targetId: t.id, x: t.x, y: t.y });
       }
       continue;
     }
 
+    const floor: FloorState = building.floors[t.floorIndex];
     const wasStaggered = t.staggerRemaining > TIMER_EPS;
     t.staggerRemaining = decrementTimer(t.staggerRemaining, dt);
     if (t.staggerRemaining > TIMER_EPS) {
@@ -681,11 +731,53 @@ export function stepTerrorists(
       t.windupRemaining = 0;
       t.crouching = false;
       t.openingShotFired = false;
+      resetJumpShot(t, floor.baseY);
       continue;
     }
 
-    const floor: FloorState = building.floors[t.floorIndex];
     const seesJohn = canTerroristSeeJohn(t, john, floor, params);
+
+    // Active in-place vertical jump-shot hop (never moves horizontally or crosses obstacles)
+    if (t.jumpShotActive) {
+      t.vx = 0;
+      t.crouching = false;
+      t.jumpShotElapsed += dt;
+      const duration = params.terroristJumpShotDurationSec;
+      const progress = Math.min(1, t.jumpShotElapsed / duration);
+      t.y = floor.baseY + 4 * params.terroristJumpShotApexHeight * progress * (1 - progress);
+
+      if (seesJohn && Math.abs(john.x - t.x) > EPS) {
+        t.facing = john.x >= t.x ? 1 : -1;
+      }
+
+      if (progress >= 0.5 && !t.jumpShotFired) {
+        if (seesJohn) {
+          const aimAngle = t.facing > 0 ? 0 : Math.PI;
+          const targetDist = Math.abs(john.x - t.x);
+          const { allyBlocked, obstacleBlocked } = checkLineOfFire(
+            t,
+            aimAngle,
+            terrorists,
+            floor,
+            targetDist,
+            params,
+          );
+          if (!allyBlocked && !obstacleBlocked) {
+            fireTerroristPistol(state, t, params);
+            t.openingShotFired = true;
+            t.windingUp = false;
+            t.fireCooldown = params.terroristPistolCooldownSec;
+          }
+        }
+        t.jumpShotFired = true;
+      }
+
+      if (progress >= 1 - EPS) {
+        resetJumpShot(t, floor.baseY);
+        t.jumpShotCooldown = params.terroristJumpShotCooldownSec;
+      }
+      continue;
+    }
 
     if (seesJohn) {
       const wasChasing = t.mode === 'chase';
@@ -710,15 +802,63 @@ export function stepTerrorists(
         t.facing = john.x >= t.x ? 1 : -1;
       }
 
-      // Adapt posture: first shot in an encounter is always standing (high shot).
-      // If John remains crouched and visible after that opening shot, crouch to fire low shots.
-      // Stand back up immediately if John stands up.
-      t.crouching = t.openingShotFired && john.crouching;
-
-      // Combat: evaluate line of fire and engagement distance before moving or shooting
-      const aimAngle = t.facing > 0 ? 0 : Math.PI;
+      const johnElevated = isJohnOnElevatedPlatform(john, floor, params);
       const dxToJohn = john.x - t.x;
       const targetDist = Math.abs(dxToJohn);
+      const aimAngle = t.facing > 0 ? 0 : Math.PI;
+
+      // Elevated-platform reaction (e.g. wood or metal crates above standing shot height).
+      // Hook (issue 08): once special weapons exist, grenade carriers should prioritize
+      // throwing a grenade at an elevated target before closing in / jump-shotting.
+      if (johnElevated) {
+        t.crouching = false;
+
+        if (t.jumpShotTelegraphRemaining > TIMER_EPS) {
+          t.vx = 0;
+          t.jumpShotTelegraphRemaining = decrementTimer(t.jumpShotTelegraphRemaining, dt);
+          if (t.jumpShotTelegraphRemaining <= TIMER_EPS) {
+            t.jumpShotActive = true;
+            t.jumpShotElapsed = 0;
+            t.jumpShotFired = false;
+          }
+          continue;
+        }
+
+        const dir: Facing = dxToJohn >= 0 ? 1 : -1;
+        const targetBound = dir > 0 ? t.patrolMaxX : t.patrolMinX;
+        const atPlatformBase = Math.abs(t.x - targetBound) <= EPS;
+        const inEngageRange = targetDist <= params.terroristEngageDistance + EPS;
+
+        // First advance at 100% speed until pressed against the base of the platform (blind spot).
+        if (!atPlatformBase) {
+          const nextX = t.x + dir * chaseSpeed * dt;
+          const clamped = Math.max(t.patrolMinX, Math.min(t.patrolMaxX, nextX));
+          t.vx = (clamped - t.x) / dt;
+          t.x = clamped;
+          continue;
+        }
+
+        t.vx = 0;
+        if (inEngageRange && t.jumpShotCooldown <= TIMER_EPS) {
+          const apexCheck = checkApexLineOfFire(t, aimAngle, terrorists, floor, targetDist, params);
+          if (!apexCheck.allyBlocked && !apexCheck.obstacleBlocked) {
+            t.jumpShotTelegraphRemaining = params.terroristJumpShotTelegraphSec;
+            t.windingUp = false;
+          }
+        }
+        continue;
+      }
+
+      // Cancel any pending jump-shot telegraph if John drops off the elevated platform
+      t.jumpShotTelegraphRemaining = 0;
+
+      // Adapt posture: first shot in an encounter is always standing (high shot).
+      // Only crouch to fire low shots when John is crouched on the SAME floor level
+      // (never when John is elevated on a desk, where standing high shots still hit).
+      const johnOnFloorLevel = john.y <= floor.baseY + EPS;
+      t.crouching = t.openingShotFired && john.crouching && johnOnFloorLevel;
+
+      // Combat: evaluate line of fire and engagement distance before moving or shooting
       const { allyBlocked, obstacleBlocked } = checkLineOfFire(
         t,
         aimAngle,
@@ -758,12 +898,13 @@ export function stepTerrorists(
       continue;
     }
 
-    // Lost visual contact with John: stand back up and reset opening shot state
+    // Lost visual contact with John: stand back up, cancel jump-shot telegraph, and reset opening shot state
     if (t.mode === 'chase') {
       t.mode = 'investigate';
       t.crouching = false;
       t.openingShotFired = false;
       t.windingUp = false;
+      t.jumpShotTelegraphRemaining = 0;
       t.investigateRemaining = params.terroristInvestigateWaitSec;
     }
 

@@ -882,4 +882,221 @@ describe('Terroristas e combate contra IA — combate, fogo amigo e reposições
     expect(t.windingUp).toBe(true);
     expect(t.windupRemaining).toBeGreaterThan(0.3);
   });
+
+  it('mantém o terrorista em pé quando o John está agachado em cima de mesa e acerta o tiro alto', () => {
+    const deskX = 0.9;
+    const sim = createSimulation(410, {
+      spawnFloor: 0,
+      spawnX: deskX + DEFAULT_SIM_PARAMS.deskWidth * 0.5,
+      terroristCount: 1,
+      obstacles: [
+        {
+          id: 'desk-perch',
+          kind: 'desk',
+          material: 'wood',
+          x: deskX,
+          y: 0,
+          width: DEFAULT_SIM_PARAMS.deskWidth,
+          height: DEFAULT_SIM_PARAMS.deskHeight,
+        },
+      ],
+    });
+    const t = sim.terrorists[0];
+    placeTerrorist(t, 0, deskX - 0.15, 1, {
+      patrolMinX: 0.1,
+      patrolMaxX: deskX - DEFAULT_SIM_PARAMS.johnWidth / 2,
+      pauseRemaining: 0,
+      mode: 'chase',
+    });
+    t.openingShotFired = true; // even after opening shot, must NOT crouch!
+    t.windingUp = false;
+    t.fireCooldown = 0;
+
+    // Place John crouched on top of the desk
+    sim.john.spawnProtectionRemaining = 0;
+    sim.john.y = DEFAULT_SIM_PARAMS.deskHeight;
+    sim.john.grounded = true;
+    sim.john.standingOnId = 'desk-perch';
+    sim.john.hp = 3;
+    sim.john.maxHp = 3;
+
+    let sawHighShot = false;
+    let sawLowShot = false;
+    for (let i = 0; i < 60; i += 1) {
+      stepSimulation(sim, { moveX: 0, moveY: -1, jump: false }, DEFAULT_SIM_PARAMS);
+      expect(t.crouching).toBe(false);
+      for (const ev of sim.events) {
+        if (ev.type === 'shot' && ev.ownerId === t.id) {
+          if (ev.shotHeight === 'high') sawHighShot = true;
+          if (ev.shotHeight === 'low') sawLowShot = true;
+        }
+      }
+      if (sim.john.hp < 3) break;
+    }
+    expect(sawHighShot).toBe(true);
+    expect(sawLowShot).toBe(false);
+    expect(sim.john.hp).toBe(2);
+  });
+
+  it('avança até a base da caixa e executa jump-shot telegrafado que acerta John agachado no ápice sem cruzar obstáculo', () => {
+    for (const kind of ['crate', 'metal_crate'] as const) {
+      const crateX = 1.0;
+      const crateRight = crateX + DEFAULT_SIM_PARAMS.crateWidth;
+      const material = kind === 'metal_crate' ? 'metal' : 'wood';
+      const sim = createSimulation(411, {
+        spawnFloor: 0,
+        spawnX: crateX + DEFAULT_SIM_PARAMS.crateWidth * 0.5,
+        terroristCount: 1,
+        obstacles: [
+          {
+            id: `${kind}-perch`,
+            kind,
+            material,
+            x: crateX,
+            y: 0,
+            width: DEFAULT_SIM_PARAMS.crateWidth,
+            height: DEFAULT_SIM_PARAMS.crateHeight,
+          },
+        ],
+      });
+      const t = sim.terrorists[0];
+      const baseX = crateX - DEFAULT_SIM_PARAMS.johnWidth / 2;
+      placeTerrorist(t, 0, crateX - 0.16, 1, {
+        patrolMinX: 0.1,
+        patrolMaxX: baseX,
+        pauseRemaining: 0,
+        mode: 'patrol',
+      });
+
+      // Place John crouched on top of the crate
+      sim.john.spawnProtectionRemaining = 0;
+      sim.john.y = DEFAULT_SIM_PARAMS.crateHeight;
+      sim.john.grounded = true;
+      sim.john.standingOnId = `${kind}-perch`;
+      sim.john.hp = 3;
+      sim.john.maxHp = 3;
+
+      let sawTelegraph = false;
+      let sawAirborne = false;
+      let maxTerroristY = 0;
+      let shotY = 0;
+      let shotAngle: number | null = null;
+
+      for (let i = 0; i < 120; i += 1) {
+        stepSimulation(sim, { moveX: 0, moveY: -1, jump: false }, DEFAULT_SIM_PARAMS);
+        expect(t.x).toBeLessThanOrEqual(crateX + 1e-6);
+        expect(t.x).toBeLessThan(crateRight);
+        expect(t.crouching).toBe(false);
+        if (t.jumpShotTelegraphRemaining > 0) {
+          sawTelegraph = true;
+          expect(t.x).toBeCloseTo(baseX, 5);
+          expect(t.vx).toBe(0);
+        }
+        if (t.jumpShotActive) {
+          sawAirborne = true;
+          expect(t.x).toBeCloseTo(baseX, 5);
+        }
+        if (t.y > maxTerroristY) maxTerroristY = t.y;
+        for (const ev of sim.events) {
+          if (ev.type === 'shot' && ev.ownerId === t.id) {
+            shotY = ev.y;
+            shotAngle = ev.angle;
+          }
+        }
+        if (sim.john.hp < 3 && !t.jumpShotActive) break;
+      }
+
+      expect(sawTelegraph).toBe(true);
+      expect(sawAirborne).toBe(true);
+      expect(maxTerroristY).toBeCloseTo(DEFAULT_SIM_PARAMS.terroristJumpShotApexHeight, 2);
+      expect(shotAngle).toBe(0);
+      expect(shotY).toBeGreaterThan(DEFAULT_SIM_PARAMS.crateHeight);
+      expect(shotY).toBeLessThan(
+        DEFAULT_SIM_PARAMS.crateHeight + DEFAULT_SIM_PARAMS.johnHeight * DEFAULT_SIM_PARAMS.crouchHeightFraction,
+      );
+      expect(sim.john.hp).toBe(2);
+      expect(t.y).toBeCloseTo(0, 6);
+      expect(t.x).toBeCloseTo(baseX, 5);
+    }
+  });
+
+  it('respeita aliado na linha de tiro elevada no ápice e cancela telegrafia/salto por stagger ou perda de visão', () => {
+    const crateX = 1.0;
+    const baseX = crateX - DEFAULT_SIM_PARAMS.johnWidth / 2;
+    const sim = createSimulation(412, {
+      spawnFloor: 0,
+      spawnX: crateX + DEFAULT_SIM_PARAMS.crateWidth * 0.5,
+      terroristCount: 2,
+      obstacles: [
+        {
+          id: 'crate-guard',
+          kind: 'metal_crate',
+          material: 'metal',
+          x: crateX,
+          y: 0,
+          width: DEFAULT_SIM_PARAMS.crateWidth,
+          height: DEFAULT_SIM_PARAMS.crateHeight,
+        },
+      ],
+    });
+    const [shooter, ally] = sim.terrorists;
+    placeTerrorist(shooter, 0, baseX, 1, {
+      patrolMinX: baseX,
+      patrolMaxX: baseX,
+      pauseRemaining: 0,
+      mode: 'chase',
+    });
+    // Place ally standing right on the elevated line of fire between shooter and John
+    placeTerrorist(ally, 0, crateX + 0.01, 1, {
+      patrolMinX: crateX + 0.01,
+      patrolMaxX: crateX + 0.01,
+      pauseRemaining: 10,
+      mode: 'patrol',
+    });
+    ally.y = 0.04; // elevated enough to intersect apex shot at ~0.165
+
+    sim.john.spawnProtectionRemaining = 0;
+    sim.john.y = DEFAULT_SIM_PARAMS.crateHeight;
+    sim.john.grounded = true;
+    sim.john.standingOnId = 'crate-guard';
+    sim.john.hp = 3;
+
+    // With ally blocking apex line of fire, shooter must NOT start jump-shot telegraph
+    stepTicks(sim, 30, { moveX: 0, moveY: -1, jump: false });
+    expect(shooter.jumpShotTelegraphRemaining).toBe(0);
+    expect(shooter.jumpShotActive).toBe(false);
+
+    // Move ally away -> shooter starts telegraphing
+    placeTerrorist(ally, 1, 3.0, 1, { pauseRemaining: 10 });
+    stepSimulation(sim, { moveX: 0, moveY: -1, jump: false }, DEFAULT_SIM_PARAMS);
+    expect(shooter.jumpShotTelegraphRemaining).toBeGreaterThan(0);
+
+    // Lose sight of John during telegraph -> telegraph cancelled immediately, enters investigate
+    sim.john.floorIndex = 1;
+    sim.john.y = DEFAULT_SIM_PARAMS.floorHeight;
+    stepSimulation(sim, { moveX: 0, moveY: 0, jump: false }, DEFAULT_SIM_PARAMS);
+    expect(shooter.jumpShotTelegraphRemaining).toBe(0);
+    expect(shooter.jumpShotActive).toBe(false);
+    expect(shooter.mode).toBe('investigate');
+
+    // Bring John back onto crate and let shooter begin hopping, then stagger -> hop cancelled & snapped to floor
+    sim.john.floorIndex = 0;
+    sim.john.y = DEFAULT_SIM_PARAMS.crateHeight;
+    sim.john.grounded = true;
+    sim.john.standingOnId = 'crate-guard';
+    shooter.mode = 'chase';
+    shooter.jumpShotCooldown = 0;
+    shooter.jumpShotTelegraphRemaining = DEFAULT_SIM_PARAMS.fixedDt;
+    stepSimulation(sim, { moveX: 0, moveY: -1, jump: false }, DEFAULT_SIM_PARAMS);
+    expect(shooter.jumpShotActive).toBe(true);
+    stepTicks(sim, 5, { moveX: 0, moveY: -1, jump: false });
+    expect(shooter.y).toBeGreaterThan(0);
+
+    // Stagger interrupts active jump-shot immediately
+    shooter.staggerRemaining = DEFAULT_SIM_PARAMS.terroristStaggerDurationSec;
+    stepSimulation(sim, { moveX: 0, moveY: -1, jump: false }, DEFAULT_SIM_PARAMS);
+    expect(shooter.jumpShotActive).toBe(false);
+    expect(shooter.jumpShotTelegraphRemaining).toBe(0);
+    expect(shooter.y).toBeCloseTo(0, 6);
+  });
 });

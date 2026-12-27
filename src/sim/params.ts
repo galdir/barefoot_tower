@@ -116,6 +116,14 @@ export const DEFAULT_SIM_PARAMS = {
   terroristRespawnDelaySec: 5.0,
   /** Stagger duration when John lands on a living terrorist from a jump (s) */
   terroristStaggerDurationSec: 0.7,
+  /** Telegraph windup before a terrorist executes an in-place jump-shot against an elevated John (s) */
+  terroristJumpShotTelegraphSec: 0.35,
+  /** Total duration of the in-place vertical jump-shot hop (s) */
+  terroristJumpShotDurationSec: 0.36,
+  /** Apex height of the jump-shot hop (~35% of johnHeight, raising apex shot to ~0.165) */
+  terroristJumpShotApexHeight: 0.056,
+  /** Minimum cooldown between consecutive jump-shots (s) */
+  terroristJumpShotCooldownSec: 1.2,
 
   /** Hearing ranges on the same floor (in screen widths) */
   hearingRangePistol: 1.0,

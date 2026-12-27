@@ -122,6 +122,16 @@ export interface TerroristState {
   hitFlashRemaining: number;
   /** Remaining stagger timer after John lands on the terrorist from a jump (s) */
   staggerRemaining: number;
+  /** Remaining telegraph windup before starting an in-place jump-shot (s) */
+  jumpShotTelegraphRemaining: number;
+  /** Elapsed time in the current vertical jump-shot hop (s) */
+  jumpShotElapsed: number;
+  /** True while the terrorist is airborne executing an in-place jump-shot */
+  jumpShotActive: boolean;
+  /** True once the apex horizontal shot has fired during the current jump-shot */
+  jumpShotFired: boolean;
+  /** Remaining cooldown before the terrorist can start another jump-shot (s) */
+  jumpShotCooldown: number;
   /** Current vest durability (0..3); absorbs ballistic/explosive damage */
   vest: number;
   /** Last death position for FX */

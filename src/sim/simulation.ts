@@ -23,6 +23,7 @@ import {
   decrementTimer,
   emitNoise,
   pickJohnRespawnPoint,
+  resetJumpShot,
   stepTerrorists,
 } from './terrorists.js';
 import {
@@ -530,7 +531,9 @@ export function stepSimulation(
             for (const t of state.terrorists) {
               if (!t.alive || t.floorIndex !== floorIndex) continue;
               const overlapsX = Math.abs(john.x - t.x) < params.johnWidth;
-              const sameGroundLevel = Math.abs(landedSurfaceY - t.y) <= EPS;
+              const sameGroundLevel =
+                Math.abs(landedSurfaceY - floorBaseY) <= EPS &&
+                Math.abs(t.y - floorBaseY) <= params.terroristJumpShotApexHeight + EPS;
               if (overlapsX && sameGroundLevel) {
                 t.staggerRemaining = params.terroristStaggerDurationSec;
                 t.vx = 0;
@@ -538,6 +541,7 @@ export function stepSimulation(
                 t.windupRemaining = 0;
                 t.crouching = false;
                 t.openingShotFired = false;
+                resetJumpShot(t, floorBaseY);
                 state.events.push({
                   type: 'stagger',
                   targetId: t.id,
@@ -887,6 +891,7 @@ function stepBullets(state: SimState, dt: number, params: SimParams): void {
       terr.alive = false;
       terr.vx = 0;
       terr.windingUp = false;
+      resetJumpShot(terr, terr.y);
       terr.respawnRemaining = params.terroristRespawnDelaySec;
       terr.deathX = terr.x;
       terr.deathY = terr.y;
