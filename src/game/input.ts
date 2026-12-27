@@ -68,6 +68,11 @@ export function createInputController(): InputController {
         keyFireHeld = true;
         pendingFire = true;
         break;
+      case 'KeyK':
+      case 'ShiftLeft':
+      case 'ShiftRight':
+        cancelGrenade();
+        break;
       default:
         break;
     }
@@ -101,6 +106,14 @@ export function createInputController(): InputController {
       default:
         break;
     }
+  };
+
+  const cancelGrenade = () => {
+    keyFireHeld = false;
+    touchFireHeld = false;
+    mouseFireHeld = false;
+    pendingFire = false;
+    pendingCancelGrenade = true;
   };
 
   const neutralize = () => {
@@ -184,12 +197,7 @@ export function createInputController(): InputController {
     requestFire() {
       pendingFire = true;
     },
-    cancelGrenade() {
-      touchFireHeld = false;
-      mouseFireHeld = false;
-      pendingFire = false;
-      pendingCancelGrenade = true;
-    },
+    cancelGrenade,
     selectElevatorFloor(floorIndex: number) {
       pendingElevatorFloor = floorIndex;
       pendingCancelTransport = false;

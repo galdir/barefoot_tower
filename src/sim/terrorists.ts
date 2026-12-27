@@ -12,6 +12,7 @@ import type {
   CorridorState,
   Facing,
   FloorState,
+  GrenadeState,
   JohnState,
   NoiseEvent,
   NoiseSource,
@@ -722,6 +723,41 @@ function isJohnOnElevatedPlatform(
   return john.grounded && john.y > standingMuzzleY + EPS;
 }
 
+function findNearestThreatGrenade(
+  t: TerroristState,
+  grenades: readonly GrenadeState[],
+  floor: FloorState,
+  params: SimParams,
+): GrenadeState | null {
+  if (grenades.length === 0) return null;
+  const maxRange = params.terroristGrenadeFleeRange;
+  const corridor = corridorForFloor(floor);
+  const eyeY = t.y + params.johnHeight * params.muzzleHeightFraction;
+  let nearest: GrenadeState | null = null;
+  let nearestDist = Infinity;
+
+  for (const g of grenades) {
+    if (g.floorIndex !== t.floorIndex) continue;
+    const dx = Math.abs(g.x - t.x);
+    if (dx > maxRange + EPS || dx >= nearestDist) continue;
+
+    // Check whether a solid obstacle blocks immediate perception of the grenade
+    const vx = g.x - t.x;
+    const vy = g.y - eyeY;
+    const dist = Math.hypot(vx, vy);
+    if (dist > EPS) {
+      const hit = raycastCorridor(t.x, eyeY, vx / dist, vy / dist, dist, corridor);
+      if (hit && hit.distance < dist - params.grenadeHitRadius - EPS) {
+        continue;
+      }
+    }
+
+    nearestDist = dx;
+    nearest = g;
+  }
+  return nearest;
+}
+
 export function stepTerrorists(
   state: SimState,
   dt: number,
@@ -862,6 +898,23 @@ export function stepTerrorists(
         resetJumpShot(t, floor.baseY);
         t.jumpShotCooldown = params.terroristJumpShotCooldownSec;
       }
+      continue;
+    }
+
+    // Tactical grenade evasion: interrupt firing/crouching/jump-shot telegraph and flee at 100% speed
+    const threatGrenade = findNearestThreatGrenade(t, state.grenades, floor, params);
+    if (threatGrenade) {
+      t.crouching = false;
+      t.windingUp = false;
+      t.windupRemaining = 0;
+      t.jumpShotTelegraphRemaining = 0;
+      t.pauseRemaining = 0;
+      const awayDir: Facing = t.x >= threatGrenade.x ? 1 : -1;
+      t.facing = awayDir;
+      const nextX = t.x + awayDir * chaseSpeed * dt;
+      const clamped = Math.max(t.patrolMinX, Math.min(t.patrolMaxX, nextX));
+      t.vx = (clamped - t.x) / dt;
+      t.x = clamped;
       continue;
     }
 

@@ -208,7 +208,7 @@ export const DEFAULT_SIM_PARAMS = {
 
   /** Combat grenade physics & blast parameters (M1 section 4, ADR 0003) */
   /** Fuse duration from throw to explosion (s) */
-  grenadeFuseSec: 2.0,
+  grenadeFuseSec: 1.5,
   /** Quick tap threshold for medium-range throw (s) */
   grenadeTapThresholdSec: 0.15,
   /** Time holding fire to reach maximum throw distance (s) */
@@ -216,23 +216,27 @@ export const DEFAULT_SIM_PARAMS = {
   /** Default power for a quick tap throw (0..1) */
   grenadeTapPower: 0.5,
   /** Minimum and maximum horizontal throw speed (screen widths / s) */
-  grenadeMinThrowSpeedX: 0.25,
+  grenadeMinThrowSpeedX: 0.2,
   grenadeMaxThrowSpeedX: 0.85,
   /** Minimum and maximum upward throw speed (screen widths / s) */
-  grenadeMinThrowSpeedY: 0.35,
-  grenadeMaxThrowSpeedY: 0.62,
+  grenadeMinThrowSpeedY: 0.38,
+  grenadeMaxThrowSpeedY: 0.72,
   /** Gravity applied to thrown grenades (screen widths / s^2) */
-  grenadeGravity: 1.8,
+  grenadeGravity: 2.2,
   /** Restitution factor when bouncing off floors/ceilings */
-  grenadeBounceRestitutionY: 0.45,
+  grenadeBounceRestitutionY: 0.35,
   /** Horizontal damping factor when bouncing off floors */
-  grenadeBounceFrictionX: 0.72,
+  grenadeBounceFrictionX: 0.55,
   /** Horizontal restitution when bouncing off walls/obstacles */
   grenadeBounceRestitutionX: 0.55,
-  /** Explosion radius (20% of screen width) */
-  explosionRadius: 0.2,
+  /** Explosion radius (24% of screen width) */
+  explosionRadius: 0.24,
   /** Maximum explosion knockback impulse (15% of screen width; halved with vest) */
   explosionMaxImpulse: 0.15,
+  /** Collision radius for bullets intercepting live grenades (screen widths) */
+  grenadeHitRadius: 0.024,
+  /** Maximum same-floor horizontal distance where terrorists react and flee a live grenade (screen widths) */
+  terroristGrenadeFleeRange: 0.3,
   /** Minimum distance for a terrorist to consider throwing a grenade in open combat */
   terroristGrenadeMinRange: 0.16,
   /** Maximum distance for a terrorist to throw a grenade */

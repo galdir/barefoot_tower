@@ -39,6 +39,33 @@ export function computeGrenadeVelocity(
 }
 
 /**
+ * Simulates the final horizontal post-bounce travel distance of a grenade thrown
+ * on an unobstructed flat floor for a normalized charge power in `[0, 1]`.
+ */
+function simulateFlatGrenadeDistance(power: number, params: SimParams): number {
+  const vel = computeGrenadeVelocity(1, power, params);
+  const startX = 0.5;
+  const body = {
+    x: startX,
+    y: params.johnHeight * params.muzzleHeightFraction,
+    vx: vel.x,
+    vy: vel.y,
+  };
+  const flatFloor = {
+    baseY: 0,
+    width: params.corridorWidth,
+    height: params.floorHeight,
+    obstacles: [],
+  };
+  const dt = params.fixedDt;
+  const steps = Math.max(1, Math.round(params.grenadeFuseSec / dt));
+  for (let i = 0; i < steps; i += 1) {
+    advanceGrenadeBody(body, dt, flatFloor, params);
+  }
+  return body.x - startX;
+}
+
+/**
  * Computes the normalized throw power `[0, 1]` that best lands a grenade near `targetDist`
  * horizontally when thrown by a terrorist or test helper.
  */
@@ -47,9 +74,27 @@ export function estimateGrenadePowerForDistance(
   params: SimParams = DEFAULT_SIM_PARAMS,
 ): number {
   const clamped = Math.max(0.1, Math.min(params.terroristGrenadeMaxRange, targetDist));
-  const minDist = 0.14;
-  const maxDist = params.terroristGrenadeMaxRange;
-  return Math.max(0, Math.min(1, (clamped - minDist) / Math.max(EPS, maxDist - minDist)));
+  let lo = 0;
+  let hi = 1;
+  let bestP = params.grenadeTapPower;
+  let bestErr = Infinity;
+
+  for (let i = 0; i < 12; i += 1) {
+    const mid = (lo + hi) * 0.5;
+    const dist = simulateFlatGrenadeDistance(mid, params);
+    const err = Math.abs(dist - clamped);
+    if (err < bestErr) {
+      bestErr = err;
+      bestP = mid;
+    }
+    if (dist < clamped) {
+      lo = mid;
+    } else {
+      hi = mid;
+    }
+  }
+
+  return Math.max(0, Math.min(1, bestP));
 }
 
 /**
@@ -59,7 +104,7 @@ export function estimateGrenadePowerForDistance(
 function advanceGrenadeBody(
   body: { x: number; y: number; vx: number; vy: number },
   dt: number,
-  floor: FloorState,
+  floor: Pick<FloorState, 'baseY' | 'height' | 'width' | 'obstacles'>,
   params: SimParams,
 ): boolean {
   let bounced = false;

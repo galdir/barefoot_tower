@@ -41,6 +41,7 @@ import {
 } from './transport.js';
 import {
   computeGrenadeVelocity,
+  detonateExplosion,
   spawnGrenade,
   stepGrenades,
   stepMachineGunRespawn,
@@ -937,13 +938,14 @@ function stepBullets(state: SimState, dt: number, params: SimParams): void {
       const endX = b.x + dx * segLen;
       const endY = b.y + dy * segLen;
 
-      // Find the earliest character hit along this sub-segment (John or any living terrorist)
+      // Find the earliest character or live grenade hit along this sub-segment
       type HitCandidate = {
-        kind: 'john' | 'terrorist';
+        kind: 'john' | 'terrorist' | 'grenade';
         t: number;
         x: number;
         y: number;
         terroristIdx: number;
+        grenadeIdx: number;
       };
       let bestHit: HitCandidate | null = null;
 
@@ -972,6 +974,7 @@ function stepBullets(state: SimState, dt: number, params: SimParams): void {
             x: b.x + (endX - b.x) * t,
             y: b.y + (endY - b.y) * t,
             terroristIdx,
+            grenadeIdx: -1,
           };
         }
         return currentBest;
@@ -991,9 +994,47 @@ function stepBullets(state: SimState, dt: number, params: SimParams): void {
         bestHit = checkTarget('terrorist', terr.x, terr.y, terrH, i, bestHit);
       }
 
+      const grenadeHitR = params.grenadeHitRadius;
+      for (let i = 0; i < state.grenades.length; i += 1) {
+        const g = state.grenades[i];
+        if (g.floorIndex !== bulletFloor.index) continue;
+        const t = segmentIntersectsAabb(
+          b.x,
+          b.y,
+          endX,
+          endY,
+          g.x - grenadeHitR,
+          g.y - grenadeHitR,
+          g.x + grenadeHitR,
+          g.y + grenadeHitR,
+        );
+        if (t !== null && (!bestHit || t < bestHit.t)) {
+          bestHit = {
+            kind: 'grenade',
+            t,
+            x: b.x + (endX - b.x) * t,
+            y: b.y + (endY - b.y) * t,
+            terroristIdx: -1,
+            grenadeIdx: i,
+          };
+        }
+      }
+
       if (bestHit) {
         alive = false;
-        if (bestHit.kind === 'john') {
+        if (bestHit.kind === 'grenade') {
+          const [hitGrenade] = state.grenades.splice(bestHit.grenadeIdx, 1);
+          if (hitGrenade) {
+            detonateExplosion(
+              state,
+              hitGrenade.floorIndex,
+              hitGrenade.x,
+              hitGrenade.y,
+              hitGrenade.ownerId,
+              params,
+            );
+          }
+        } else if (bestHit.kind === 'john') {
           const res = applyBallisticOrExplosiveDamage(
             state,
             'john',

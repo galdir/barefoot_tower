@@ -8,6 +8,7 @@ import {
   getHearingRange,
   getTerroristMuzzle,
   pickJohnRespawnPoint,
+  spawnGrenade,
   stepSimulation,
   type Facing,
   type NoiseSource,
@@ -1268,5 +1269,82 @@ describe('Terroristas e combate contra IA — combate, fogo amigo e reposições
     expect(shooter.jumpShotActive).toBe(false);
     expect(shooter.jumpShotTelegraphRemaining).toBe(0);
     expect(shooter.y).toBeCloseTo(0, 6);
+  });
+});
+
+describe('Terroristas e combate contra IA — fuga tática de granada ativa', () => {
+  it('interrompe postura agachada e telegrafia de jump-shot e foge a 100% da velocidade para fora do raio', () => {
+    const sim = createSimulation(210, {
+      spawnFloor: 0,
+      spawnX: 0.8,
+      terroristCount: 1,
+      obstacles: [],
+    });
+    const t = sim.terrorists[0];
+    placeTerrorist(t, 0, 1.0, -1, {
+      patrolMinX: 0.1,
+      patrolMaxX: 2.0,
+      pauseRemaining: 0,
+      mode: 'chase',
+    });
+    t.crouching = true;
+    t.windingUp = true;
+    t.windupRemaining = 0.4;
+    t.jumpShotTelegraphRemaining = 0.3;
+
+    // Live grenade on the same floor 0.15 to the left of the terrorist
+    spawnGrenade(sim, 'john', 0, 0.85, 0.05, 0, 0, DEFAULT_SIM_PARAMS);
+
+    const startX = t.x;
+    stepSimulation(sim, { moveX: 0, jump: false }, DEFAULT_SIM_PARAMS);
+
+    expect(t.crouching).toBe(false);
+    expect(t.windingUp).toBe(false);
+    expect(t.jumpShotTelegraphRemaining).toBe(0);
+    expect(t.facing).toBe(1); // Facing away from grenade
+    expect(t.vx).toBeCloseTo(DEFAULT_SIM_PARAMS.maxWalkSpeed * DEFAULT_SIM_PARAMS.terroristChaseSpeedFactor, 5);
+    expect(t.x).toBeGreaterThan(startX);
+
+    // Run until terrorist flees out of terroristGrenadeFleeRange (0.30)
+    stepTicks(sim, 25);
+    expect(t.x - 0.85).toBeGreaterThan(DEFAULT_SIM_PARAMS.terroristGrenadeFleeRange - 0.02);
+  });
+
+  it('não oscila quando encurralado no limite da área de patrulha e ignora granada atrás de obstáculo sólido', () => {
+    const sim = createSimulation(211, {
+      spawnFloor: 0,
+      spawnX: 0.2,
+      terroristCount: 2,
+      obstacles: [
+        { id: 'solid-wall', kind: 'metal_crate', material: 'metal', x: 1.5, y: 0, width: 0.1, height: 0.3 },
+      ],
+    });
+    const cornered = sim.terrorists[0];
+    const behindWall = sim.terrorists[1];
+
+    placeTerrorist(cornered, 0, 1.4, -1, {
+      patrolMinX: 0.5,
+      patrolMaxX: 1.4,
+      pauseRemaining: 10,
+      mode: 'patrol',
+    });
+    placeTerrorist(behindWall, 0, 1.72, -1, {
+      patrolMinX: 1.65,
+      patrolMaxX: 3.0,
+      pauseRemaining: 10,
+      mode: 'patrol',
+    });
+
+    // Grenade between cornered and wall (distance 0.05 to cornered, 0.27 to behindWall but wall blocks!)
+    spawnGrenade(sim, 'john', 0, 1.35, 0.05, 0, 0, DEFAULT_SIM_PARAMS);
+
+    const wallStart = behindWall.x;
+    stepTicks(sim, 10);
+
+    // Cornered stays clamped cleanly at patrolMaxX with zero velocity (no oscillation)
+    expect(cornered.x).toBeCloseTo(1.4, 6);
+    expect(cornered.vx).toBe(0);
+    // Terrorist behind solid wall does NOT flee
+    expect(behindWall.x).toBeCloseTo(wallStart, 6);
   });
 });

@@ -5,6 +5,7 @@ import {
   createSimulation,
   detonateExplosion,
   dropEquipmentItem,
+  estimateGrenadePowerForDistance,
   getHearingRange,
   isMachineGunInWorld,
   predictGrenadeTrajectory,
@@ -309,7 +310,7 @@ describe('Granada de combate — carregamento, cancelamento, quique, explosão 3
     }
   });
 
-  it('atravessa personagens, quica no cenário e explode exatamente após 2 s', () => {
+  it('atravessa personagens, quica no cenário e explode exatamente após 1,5 s', () => {
     const sim = createSimulation(91, { spawnFloor: 0, spawnX: 0.5, terroristCount: 1, obstacles: [] });
     const t = sim.terrorists[0];
     (t as { floorIndex: number }).floorIndex = 0;
@@ -323,7 +324,7 @@ describe('Granada de combate — carregamento, cancelamento, quique, explosão 3
     let bounced = false;
     let explodedTick = -1;
 
-    for (let i = 0; i < 140; i += 1) {
+    for (let i = 0; i < 120; i += 1) {
       stepSimulation(sim, { moveX: 0, jump: false }, DEFAULT_SIM_PARAMS);
       if (sim.events.some((e) => e.type === 'grenade_bounce')) bounced = true;
       if (sim.events.some((e) => e.type === 'explosion')) {
@@ -333,11 +334,48 @@ describe('Granada de combate — carregamento, cancelamento, quique, explosão 3
     }
 
     expect(bounced).toBe(true);
-    expect(explodedTick).toBe(120); // Exactly 2.0 s at 60 Hz
+    expect(explodedTick).toBe(90); // Exactly 1.5 s at 60 Hz
     expect(sim.grenades).toHaveLength(0);
   });
 
-  it('aplica dano 3/2/1 por terços do raio de 20%, cobertura sólida, dano próprio, fogo amigo e impulso de até 15% (metade com colete)', () => {
+  it('calibra alcance pós-quique (p=0 ~0,14, p=0,5 ~0,43, p=1 ~0,84) e precisão de estimateGrenadePowerForDistance', () => {
+    const measureLandingDist = (power: number) => {
+      const sim = createSimulation(301, { spawnFloor: 0, spawnX: 0.5, terroristCount: 0, obstacles: [] });
+      const vel = computeGrenadeVelocity(1, power, DEFAULT_SIM_PARAMS);
+      spawnGrenade(
+        sim,
+        'john',
+        0,
+        0.5,
+        DEFAULT_SIM_PARAMS.johnHeight * DEFAULT_SIM_PARAMS.muzzleHeightFraction,
+        vel.x,
+        vel.y,
+        DEFAULT_SIM_PARAMS,
+      );
+      for (let i = 0; i < 120; i += 1) {
+        stepSimulation(sim, { moveX: 0, jump: false }, DEFAULT_SIM_PARAMS);
+        const ev = sim.events.find((e) => e.type === 'explosion');
+        if (ev && ev.type === 'explosion') {
+          return ev.x - 0.5;
+        }
+      }
+      throw new Error('Grenade did not explode');
+    };
+
+    expect(DEFAULT_SIM_PARAMS.grenadeFuseSec).toBe(1.5);
+    expect(DEFAULT_SIM_PARAMS.explosionRadius).toBe(0.24);
+    expect(measureLandingDist(0)).toBeCloseTo(0.138, 2);
+    expect(measureLandingDist(0.5)).toBeCloseTo(0.431, 2);
+    expect(measureLandingDist(1)).toBeCloseTo(0.835, 2);
+
+    for (let target = 0.16; target <= 0.75 + 1e-6; target += 0.05) {
+      const power = estimateGrenadePowerForDistance(target, DEFAULT_SIM_PARAMS);
+      const actual = measureLandingDist(power);
+      expect(Math.abs(actual - target)).toBeLessThan(0.02);
+    }
+  });
+
+  it('aplica dano 3/2/1 por terços do raio de 24%, cobertura sólida, dano próprio, fogo amigo e impulso de até 15% (metade com colete)', () => {
     const sim = createSimulation(99, {
       spawnFloor: 0,
       spawnX: 1.0,
@@ -437,5 +475,91 @@ describe('Granada de combate — carregamento, cancelamento, quique, explosão 3
     expect(t.specialWeapon).toBeNull();
     expect(t.specialAmmo).toBe(0);
     expect(sim.grenades.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('detona granada ativa imediatamente quando atingida por bala (no chão e no ar), causando dano em área e quebrando caixa de madeira', () => {
+    // 1. Mid-air grenade shot by John's standing shot
+    const simAir = createSimulation(140, {
+      spawnFloor: 0,
+      spawnX: 0.5,
+      terroristCount: 1,
+      obstacles: [],
+    });
+    simAir.john.facing = 1;
+    const tAir = simAir.terrorists[0];
+    (tAir as { floorIndex: number }).floorIndex = 0;
+    tAir.x = 0.86;
+    tAir.y = 0;
+    tAir.hp = 3;
+    tAir.vest = 0;
+    tAir.pauseRemaining = 10;
+
+    const standingMuzzleY = DEFAULT_SIM_PARAMS.johnHeight * DEFAULT_SIM_PARAMS.muzzleHeightFraction;
+    spawnGrenade(simAir, 't-1', 0, 0.65, standingMuzzleY, 0, 0, DEFAULT_SIM_PARAMS);
+    tAir.x = 0.68;
+    tAir.patrolMinX = 0.68;
+    tAir.patrolMaxX = 0.68;
+
+    // Fire John's pistol horizontally toward the grenade
+    let explodedAir = false;
+    for (let i = 0; i < 20; i += 1) {
+      stepSimulation(
+        simAir,
+        { moveX: 0, jump: false, fire: i === 0 },
+        DEFAULT_SIM_PARAMS,
+      );
+      if (simAir.events.some((e) => e.type === 'explosion')) {
+        explodedAir = true;
+        break;
+      }
+    }
+    expect(explodedAir).toBe(true);
+    expect(simAir.grenades).toHaveLength(0);
+    expect(simAir.bullets).toHaveLength(0);
+    expect(tAir.alive).toBe(false); // Inner-band blast deals 3 damage
+
+    // 2. Low grenade shot by John's crouched shot, next to a destructible wood crate
+    const crate = {
+      id: 'wood-boom',
+      kind: 'crate' as const,
+      material: 'wood' as const,
+      x: 0.72,
+      y: 0,
+      width: DEFAULT_SIM_PARAMS.crateWidth,
+      height: DEFAULT_SIM_PARAMS.crateHeight,
+      hp: 3,
+      maxHp: 3,
+    };
+    const simGround = createSimulation(141, {
+      spawnFloor: 0,
+      spawnX: 0.5,
+      terroristCount: 0,
+      obstacles: [crate],
+    });
+    simGround.john.facing = 1;
+    simGround.john.crouching = true;
+    const crouchedMuzzleY =
+      DEFAULT_SIM_PARAMS.johnHeight * DEFAULT_SIM_PARAMS.crouchedMuzzleHeightFraction;
+    spawnGrenade(simGround, 'john', 0, 0.65, crouchedMuzzleY, 0, 0, DEFAULT_SIM_PARAMS);
+
+    let explodedGround = false;
+    let crateBroke = false;
+    for (let i = 0; i < 20; i += 1) {
+      stepSimulation(
+        simGround,
+        { moveX: 0, moveY: -1, jump: false, fire: i === 0 },
+        DEFAULT_SIM_PARAMS,
+      );
+      if (simGround.events.some((e) => e.type === 'explosion')) explodedGround = true;
+      if (simGround.events.some((e) => e.type === 'crate_break' && e.obstacleId === 'wood-boom')) {
+        crateBroke = true;
+      }
+      if (explodedGround) break;
+    }
+    expect(explodedGround).toBe(true);
+    expect(crateBroke).toBe(true);
+    expect(simGround.grenades).toHaveLength(0);
+    expect(simGround.bullets).toHaveLength(0);
+    expect(simGround.building.floors[0].obstacles.find((o) => o.id === 'wood-boom')).toBeUndefined();
   });
 });
