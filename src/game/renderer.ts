@@ -375,39 +375,99 @@ function drawBackdrop(
     }
   }
 
-  // Draw stairs shafts spanning all 5 floors near both ends
-  const ladderHalfW = 0.048 * ppu;
-  const rungSpacingPx = Math.max(10, floorPx / 8);
+  // Draw inclined zigzag stairwells with steps and handrails spanning all 5 floors
+  const stepsPerFlight = 8;
+  const railOffsetPx = Math.max(12, floorPx * 0.24);
   for (const stair of building.stairs) {
-    const sx = toScreenX(stair.x);
-    if (sx + ladderHalfW < -20 || sx - ladderHalfW > viewW + 20) continue;
-    const topY = toScreenY(stair.topFloor * floorH);
-    const botY = toScreenY(stair.bottomFloor * floorH);
+    const wellLeftPx = toScreenX(stair.minX);
+    const wellRightPx = toScreenX(stair.maxX);
+    if (wellRightPx < -30 || wellLeftPx > viewW + 30) continue;
+
+    const wellTopY = toScreenY(stair.topFloor * floorH);
+    const wellBotY = toScreenY(stair.bottomFloor * floorH);
     const isClimbingHere = john.onStairId === stair.id;
+    const stringerColor = isClimbingHere ? 0xffd166 : 0x8ea4c9;
+    const stepColor = isClimbingHere ? 0xffe08a : 0x9ab0de;
+    const riserColor = isClimbingHere ? 0x9c6e18 : 0x3b4a68;
     const railColor = isClimbingHere ? 0xffd166 : 0xa5b4cf;
-    const rungColor = isClimbingHere ? 0xf5b942 : 0x6f82a3;
+    const postColor = isClimbingHere ? 0xf5b942 : 0x5c7399;
 
-    // Slight shaft backing
+    // Slight stairwell backing spanning the full protected projection
     accessesGfx
-      .rect(sx - ladderHalfW - 4, topY, (ladderHalfW + 4) * 2, botY - topY)
-      .fill({ color: 0x0a1020, alpha: 0.45 });
+      .rect(wellLeftPx - 4, wellTopY, wellRightPx - wellLeftPx + 8, wellBotY - wellTopY)
+      .fill({ color: 0x0a1020, alpha: isClimbingHere ? 0.56 : 0.38 });
 
-    // Side rails
-    accessesGfx.moveTo(sx - ladderHalfW, topY).lineTo(sx - ladderHalfW, botY).stroke({
-      color: railColor,
-      width: 3,
-    });
-    accessesGfx.moveTo(sx + ladderHalfW, topY).lineTo(sx + ladderHalfW, botY).stroke({
-      color: railColor,
-      width: 3,
-    });
+    for (const flight of stair.flights) {
+      const x0 = toScreenX(flight.startX);
+      const y0 = toScreenY(flight.startY);
+      const x1 = toScreenX(flight.endX);
+      const y1 = toScreenY(flight.endY);
+      if (y0 < -railOffsetPx - 20 || y1 > viewH + railOffsetPx + 20) continue;
 
-    // Horizontal rungs
-    for (let ry = botY - rungSpacingPx * 0.5; ry > topY + 2; ry -= rungSpacingPx) {
-      accessesGfx.moveTo(sx - ladderHalfW, ry).lineTo(sx + ladderHalfW, ry).stroke({
-        color: rungColor,
-        width: 2,
+      const isActiveFlight =
+        isClimbingHere && john.y >= flight.startY - 1e-4 && john.y <= flight.endY + 1e-4;
+      const dx = (x1 - x0) / stepsPerFlight;
+      const dy = (y1 - y0) / stepsPerFlight;
+      const treadW = Math.max(4, Math.abs(dx));
+      const treadLeftOffset = dx >= 0 ? 0 : dx;
+
+      // Diagonal stringer underside beam
+      accessesGfx.moveTo(x0, y0 + 2).lineTo(x1, y1 + 2).stroke({
+        color: isActiveFlight ? 0xffd166 : stringerColor,
+        width: isActiveFlight ? 4 : 3,
+        alpha: isClimbingHere ? 0.95 : 0.72,
       });
+
+      // Stepped treads and risers
+      for (let s = 0; s < stepsPerFlight; s += 1) {
+        const sx = x0 + dx * s;
+        const sy = y0 + dy * s;
+        // Riser (vertical face up to next tread)
+        accessesGfx
+          .rect(sx + treadLeftOffset, sy + dy, treadW, -dy)
+          .fill({ color: riserColor, alpha: isActiveFlight ? 0.78 : 0.45 });
+        // Tread (horizontal top edge)
+        accessesGfx
+          .moveTo(sx, sy + dy)
+          .lineTo(sx + dx, sy + dy)
+          .stroke({
+            color: isActiveFlight ? 0xffe9a3 : stepColor,
+            width: isActiveFlight ? 3 : 2.5,
+          });
+      }
+
+      // Handrail posts (start, middle, end)
+      for (const frac of [0, 0.5, 1]) {
+        const px = x0 + (x1 - x0) * frac;
+        const py = y0 + (y1 - y0) * frac;
+        accessesGfx.moveTo(px, py).lineTo(px, py - railOffsetPx).stroke({
+          color: postColor,
+          width: 1.5,
+          alpha: isClimbingHere ? 0.95 : 0.65,
+        });
+      }
+
+      // Sloped handrail
+      accessesGfx
+        .moveTo(x0, y0 - railOffsetPx)
+        .lineTo(x1, y1 - railOffsetPx)
+        .stroke({
+          color: isActiveFlight ? 0xffe07d : railColor,
+          width: isActiveFlight ? 3 : 2,
+          alpha: isClimbingHere ? 1 : 0.8,
+        });
+
+      // Highlight landing marker at each flight junction (floor entry/exit point)
+      accessesGfx.circle(x0, y0 - 2, isClimbingHere ? 4 : 3).fill({
+        color: isClimbingHere ? 0xffd166 : 0x8ea4c9,
+        alpha: 0.85,
+      });
+      if (flight.toFloor === stair.topFloor) {
+        accessesGfx.circle(x1, y1 - 2, isClimbingHere ? 4 : 3).fill({
+          color: isClimbingHere ? 0xffd166 : 0x8ea4c9,
+          alpha: 0.85,
+        });
+      }
     }
   }
 

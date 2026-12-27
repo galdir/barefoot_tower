@@ -118,12 +118,31 @@ export type SimEvent =
   | { type: 'respawn'; targetId: string; x: number; y: number }
   | { type: 'noise'; source: NoiseSource; floorIndex: number; x: number };
 
+export interface StairFlight {
+  readonly fromFloor: number;
+  readonly toFloor: number;
+  /** X coordinate where the flight meets fromFloor (lower floor) */
+  readonly startX: number;
+  /** X coordinate where the flight meets toFloor (upper floor) */
+  readonly endX: number;
+  /** Lower floor slab world Y */
+  readonly startY: number;
+  /** Upper floor slab world Y */
+  readonly endY: number;
+}
+
 export interface StairShaft {
   readonly id: string;
   /** Center X coordinate in screen-width units */
   readonly x: number;
+  /** Left edge of the stairwell horizontal projection */
+  readonly minX: number;
+  /** Right edge of the stairwell horizontal projection */
+  readonly maxX: number;
   readonly bottomFloor: number;
   readonly topFloor: number;
+  /** Inclined zigzag flights connecting consecutive floors */
+  readonly flights: readonly StairFlight[];
 }
 
 export interface ElevatorAccess {

@@ -9,7 +9,12 @@ export {
   stepFixedClock,
   type FixedClock,
 } from './clock.js';
-export { DUCT_DESTINATION_MAP, buildBuilding } from './building.js';
+export {
+  DUCT_DESTINATION_MAP,
+  buildBuilding,
+  getStairAccessXAtFloor,
+  getStairPositionAtY,
+} from './building.js';
 export { buildDefaultCorridorObstacles } from './corridor.js';
 export {
   computePistolTrajectory,
@@ -62,6 +67,7 @@ export {
   type RayHit,
   type SimEvent,
   type SimState,
+  type StairFlight,
   type StairShaft,
   type SurfaceMaterial,
   type TerroristAiMode,

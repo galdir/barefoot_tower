@@ -42,6 +42,10 @@ Trecho contínuo de um andar que um terrorista consegue percorrer a pé sem salt
 
 Passagem de mão única com saída pelo teto de outro andar, no lado oposto do prédio.
 
+**Escada**
+
+Acesso silencioso em lances inclinados que liga andares comuns consecutivos nas extremidades do prédio, permitindo subir, descer, parar no meio e disparar, sem salto.
+
 ## Participantes
 
 **John**

@@ -22,6 +22,7 @@ export const DEFAULT_SIM_PARAMS = {
   /** Building access X coordinates (clearly separated across 4 screen widths) */
   stairLeftX: 0.28,
   stairRightX: 3.72,
+  stairHalfWidth: 0.16,
   stairCaptureHalfWidth: 0.08,
   stairClimbDurationSec: 1.5,
   elevatorX: 2.0,

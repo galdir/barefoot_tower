@@ -1,4 +1,4 @@
-import { buildBuilding } from './building.js';
+import { buildBuilding, getStairAccessXAtFloor, getStairPositionAtY } from './building.js';
 import {
   isReflectiveMaterial,
   raycastCorridor,
@@ -75,10 +75,16 @@ function getActiveFloorIndexForJohn(y: number, building: BuildingState): number 
   return Math.max(0, Math.min(building.floorCount - 1, raw));
 }
 
-function findStairAtX(building: BuildingState, x: number, captureHalfWidth: number): StairShaft | null {
+function findStairAtFloorAccess(
+  building: BuildingState,
+  floorIndex: number,
+  x: number,
+  captureHalfWidth: number,
+): { stair: StairShaft; accessX: number } | null {
   for (const stair of building.stairs) {
-    if (Math.abs(x - stair.x) <= captureHalfWidth) {
-      return stair;
+    const accessX = getStairAccessXAtFloor(stair, floorIndex);
+    if (accessX !== null && Math.abs(x - accessX) <= captureHalfWidth) {
+      return { stair, accessX };
     }
   }
   return null;
@@ -240,17 +246,23 @@ export function stepSimulation(
     moveX = clampMoveInput(input.moveX);
     moveY = clampMoveInput(input.moveY ?? 0);
 
-    // 0. Stair attachment check when not currently on a stair
+    // 0. Stair attachment check when not currently on a stair (explicit W/S at current floor flight entry/exit)
     if (!john.onStairId && Math.abs(moveY) > STAIR_INPUT_DEADZONE) {
-      const candidate = findStairAtX(building, john.x, params.stairCaptureHalfWidth);
+      const currentFloorIdx = getActiveFloorIndexForJohn(john.y, building);
+      const currentFloorY = currentFloorIdx * building.floorHeight;
+      const alignedWithFloor = Math.abs(john.y - currentFloorY) <= STAIR_FLOOR_DETACH_TOL;
+      const candidate = alignedWithFloor
+        ? findStairAtFloorAccess(building, currentFloorIdx, john.x, params.stairCaptureHalfWidth)
+        : null;
       if (candidate) {
-        const stairMinY = candidate.bottomFloor * building.floorHeight;
-        const stairMaxY = candidate.topFloor * building.floorHeight;
+        const stairMinY = candidate.stair.bottomFloor * building.floorHeight;
+        const stairMaxY = candidate.stair.topFloor * building.floorHeight;
         const canGoUp = moveY > STAIR_INPUT_DEADZONE && john.y < stairMaxY - EPS;
         const canGoDown = moveY < -STAIR_INPUT_DEADZONE && john.y > stairMinY + EPS;
         if (canGoUp || canGoDown) {
-          john.onStairId = candidate.id;
-          john.x = candidate.x;
+          john.onStairId = candidate.stair.id;
+          john.x = candidate.accessX;
+          john.y = currentFloorY;
           john.grounded = false;
           john.standingOnId = null;
           john.vx = 0;
@@ -262,7 +274,7 @@ export function stepSimulation(
 
     const activeStair = findStairById(building, john.onStairId);
     if (activeStair) {
-      // Climbing / stopping mid-stair: no gravity, no jump, no stair sound, aim stays available
+      // Climbing / stopping mid-stair along inclined zigzag flights: no gravity, no jump, silent, aim stays available
       const stairMinY = activeStair.bottomFloor * building.floorHeight;
       const stairMaxY = activeStair.topFloor * building.floorHeight;
       john.jumpWasHeld = input.jump;
@@ -270,26 +282,37 @@ export function stepSimulation(
       const nearestFloorIdx = getActiveFloorIndexForJohn(john.y, building);
       const nearestFloorY = nearestFloorIdx * building.floorHeight;
       const alignedWithFloor = Math.abs(john.y - nearestFloorY) <= STAIR_FLOOR_DETACH_TOL;
+      const activelyAiming = Boolean(input.aimActive || input.fire);
 
       if (Math.abs(moveY) <= STAIR_INPUT_DEADZONE && alignedWithFloor && Math.abs(moveX) > STAIR_INPUT_DEADZONE) {
         // Step horizontally off the stair onto the aligned floor
+        const accessX = getStairAccessXAtFloor(activeStair, nearestFloorIdx);
+        if (accessX !== null) {
+          john.x = accessX;
+        }
         detachFromStair(john, nearestFloorY, nearestFloorIdx);
       } else {
         john.vx = 0;
-        john.x = activeStair.x;
         if (Math.abs(moveY) > STAIR_INPUT_DEADZONE) {
           john.vy = moveY * climbSpeed;
-          const nextY = john.y + john.vy * dt;
-          if (nextY >= stairMaxY - EPS) {
+          const targetY = Math.max(stairMinY, Math.min(stairMaxY, john.y + john.vy * dt));
+          const pos = getStairPositionAtY(activeStair, targetY, moveY);
+          john.x = pos.x;
+          if (!activelyAiming) {
+            john.facing = pos.travelDirX;
+          }
+          if (targetY >= stairMaxY - EPS) {
             detachFromStair(john, stairMaxY, activeStair.topFloor);
-          } else if (nextY <= stairMinY + EPS) {
+          } else if (targetY <= stairMinY + EPS) {
             detachFromStair(john, stairMinY, activeStair.bottomFloor);
           } else {
-            john.y = nextY;
+            john.y = pos.y;
           }
         } else {
           // Stopped mid-stair
           john.vy = 0;
+          const pos = getStairPositionAtY(activeStair, john.y, 1);
+          john.x = pos.x;
         }
       }
     }

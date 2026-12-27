@@ -491,28 +491,30 @@ describe('Terroristas e combate contra IA — combate, fogo amigo e reposições
     expect(ally.hp).toBe(2);
   });
 
-  it('permite tiros do John e contra ele na escada', () => {
-    const stairX = DEFAULT_SIM_PARAMS.stairLeftX;
+  it('permite tiros do John e contra ele na escada inclinada e projéteis atravessam os degraus', () => {
+    const stairEntryX = 0.44;
     const sim = createSimulation(305, {
       spawnFloor: 0,
-      spawnX: stairX,
+      spawnX: stairEntryX,
       terroristCount: 1,
       obstacles: [],
     });
     const t = sim.terrorists[0];
     (t as { floorIndex: number }).floorIndex = 0;
     t.y = 0;
-    t.x = stairX + 0.45;
+    t.x = stairEntryX + 0.45;
     t.facing = -1;
     t.patrolMinX = 0.05;
     t.patrolMaxX = 3.9;
     sim.john.spawnProtectionRemaining = 0;
 
-    // Climb briefly onto the stair and stop mid-stair
+    // Climb briefly onto the inclined stair flight and stop mid-stair
     stepTicks(sim, 10, { moveX: 0, moveY: 1, jump: false });
     expect(sim.john.onStairId).toBe('stair-left');
+    expect(sim.john.x).toBeLessThan(stairEntryX);
+    expect(sim.john.y).toBeGreaterThan(0);
 
-    // John sees and shoots terrorist on floor 0 while on stair
+    // John sees and shoots terrorist on floor 0 while on stair (bullet traverses stair steps unobstructed)
     stepSimulation(
       sim,
       { moveX: 0, moveY: 0, jump: false, fire: true, aimAngle: -0.05 },
@@ -521,7 +523,7 @@ describe('Terroristas e combate contra IA — combate, fogo amigo e reposições
     stepTicks(sim, 25);
     expect(t.hp).toBeLessThan(3);
 
-    // Terrorist can see and shoot John while John is on the stair
+    // Terrorist can see and shoot John while John is on the inclined stair
     let johnHit = false;
     for (let i = 0; i < 120; i += 1) {
       stepSimulation(sim, { moveX: 0, moveY: 0, jump: false }, DEFAULT_SIM_PARAMS);
@@ -531,6 +533,27 @@ describe('Terroristas e combate contra IA — combate, fogo amigo e reposições
       }
     }
     expect(johnHit).toBe(true);
+  });
+
+  it('mantém terroristas atravessando a área da escada sem engatar automaticamente', () => {
+    const sim = createSimulation(309, {
+      spawnFloor: 4,
+      terroristCount: 1,
+      obstacles: [],
+    });
+    const t = sim.terrorists[0];
+    placeTerrorist(t, 0, 0.55, -1, {
+      patrolMinX: DEFAULT_SIM_PARAMS.johnWidth / 2,
+      patrolMaxX: 1.5,
+      pauseRemaining: 0,
+      mode: 'patrol',
+    });
+
+    // Walk right through the left stairwell projection [0.12..0.44] on floor 0
+    stepTicks(sim, 100, { moveX: 0, jump: false });
+    expect(t.y).toBeCloseTo(0, 6);
+    expect(t.floorIndex).toBe(0);
+    expect(t.x).toBeLessThan(0.12);
   });
 
   it('aplica 3 pontos de vida, mortes simultâneas, abate póstumo, reposição em 5 s e população 1+19', () => {

@@ -1,5 +1,5 @@
 import type { SimParams } from './params.js';
-import type { BuildingState, FloorState, Obstacle, StairShaft } from './types.js';
+import type { BuildingState, Facing, FloorState, Obstacle, StairFlight, StairShaft } from './types.js';
 
 /**
  * Fixed duct destination map (0-based floor indices).
@@ -61,10 +61,84 @@ function floorObstaclesFor(floorIndex: number, baseY: number, params: SimParams)
   }
 }
 
+function buildZigzagFlights(
+  minX: number,
+  maxX: number,
+  floorCount: number,
+  floorHeight: number,
+  startAtMax: boolean,
+): StairFlight[] {
+  const flights: StairFlight[] = [];
+  for (let f = 0; f < floorCount - 1; f += 1) {
+    const goFromMax = f % 2 === 0 ? startAtMax : !startAtMax;
+    flights.push({
+      fromFloor: f,
+      toFloor: f + 1,
+      startX: goFromMax ? maxX : minX,
+      endX: goFromMax ? minX : maxX,
+      startY: f * floorHeight,
+      endY: (f + 1) * floorHeight,
+    });
+  }
+  return flights;
+}
+
+/**
+ * Returns the X coordinate where `stair` connects to `floorIndex`.
+ * Zigzag flights share the exact landing X between consecutive floors.
+ */
+export function getStairAccessXAtFloor(stair: StairShaft, floorIndex: number): number | null {
+  if (floorIndex < stair.bottomFloor || floorIndex > stair.topFloor) return null;
+  const upward = stair.flights.find((f) => f.fromFloor === floorIndex);
+  if (upward) return upward.startX;
+  const downward = stair.flights.find((f) => f.toFloor === floorIndex);
+  if (downward) return downward.endX;
+  return stair.x;
+}
+
+/**
+ * Returns the interpolated position and horizontal flight direction along `stair`
+ * at world height `y` for a given vertical travel sign (`dirY` >= 0 picks upward flight at junctions).
+ */
+export function getStairPositionAtY(
+  stair: StairShaft,
+  y: number,
+  dirY: number = 1,
+): { x: number; y: number; flight: StairFlight; travelDirX: Facing } {
+  const flights = stair.flights;
+  const first = flights[0];
+  const last = flights[flights.length - 1];
+  const clampedY = Math.max(first.startY, Math.min(last.endY, y));
+
+  let flight = last;
+  for (let i = 0; i < flights.length; i += 1) {
+    const f = flights[i];
+    const inRange =
+      dirY >= 0
+        ? clampedY >= f.startY - 1e-6 && clampedY < f.endY - 1e-6
+        : clampedY > f.startY + 1e-6 && clampedY <= f.endY + 1e-6;
+    if (inRange) {
+      flight = f;
+      break;
+    }
+  }
+  if (clampedY <= first.startY + 1e-6) {
+    flight = first;
+  }
+
+  const spanY = flight.endY - flight.startY;
+  const t = spanY > 0 ? Math.max(0, Math.min(1, (clampedY - flight.startY) / spanY)) : 0;
+  const x = flight.startX + (flight.endX - flight.startX) * t;
+  const flightDx = flight.endX - flight.startX;
+  const travelDirX: Facing = flightDx * (dirY >= 0 ? 1 : -1) >= 0 ? 1 : -1;
+
+  return { x, y: clampedY, flight, travelDirX };
+}
+
 /**
  * Builds the fixed five-floor building with:
  * - 4 screen-width floors
- * - 2 stair shafts near the ends spanning all 5 floors
+ * - 2 symmetric zigzag stairwells near the ends spanning all 5 floors
  * - central elevator access on every floor
  * - alternating duct entrances with opposite-side ceiling exits
  * - jumpable obstacles leaving unobstructed accesses and patrol space
@@ -76,19 +150,31 @@ export function buildBuilding(
   const floorCount = params.floorCount;
   const floorWidth = params.corridorWidth;
   const floorHeight = params.floorHeight;
+  const stairHalfW = params.stairHalfWidth;
+
+  const leftMinX = params.stairLeftX - stairHalfW;
+  const leftMaxX = params.stairLeftX + stairHalfW;
+  const rightMinX = params.stairRightX - stairHalfW;
+  const rightMaxX = params.stairRightX + stairHalfW;
 
   const stairs: StairShaft[] = [
     {
       id: 'stair-left',
       x: params.stairLeftX,
+      minX: leftMinX,
+      maxX: leftMaxX,
       bottomFloor: 0,
       topFloor: floorCount - 1,
+      flights: buildZigzagFlights(leftMinX, leftMaxX, floorCount, floorHeight, true),
     },
     {
       id: 'stair-right',
       x: params.stairRightX,
+      minX: rightMinX,
+      maxX: rightMaxX,
       bottomFloor: 0,
       topFloor: floorCount - 1,
+      flights: buildZigzagFlights(rightMinX, rightMaxX, floorCount, floorHeight, false),
     },
   ];
 
