@@ -558,15 +558,16 @@ export function stepSimulation(
       const floorCeilingY = floorBaseY + floor.height;
       const floorObstacles = floor.obstacles;
 
-      // Crouch when holding predominantly downward while grounded outside a stair upper entry
-      john.crouching = john.grounded && moveY < -STAIR_INPUT_DEADZONE && predominantlyVertical;
+      // Crouch when holding deliberately downward (moveY <= -crouchJoystickMinDownY) while grounded outside a stair upper entry
+      john.crouching = john.grounded && moveY <= -params.crouchJoystickMinDownY;
       const onBarefootGlassNow =
         john.grounded &&
         john.standingOnId === 'floor' &&
         findOverlappingGlassPatch(john.x, floor, params) !== null &&
         !(john.activeGlassId ? john.activeGlassProtected : john.sneakers > 0);
-      const speedFactor = onBarefootGlassNow ? params.glassBarefootSpeedFactor : 1;
-      john.vx = john.crouching ? 0 : moveX * params.maxWalkSpeed * speedFactor;
+      const glassSpeedFactor = onBarefootGlassNow ? params.glassBarefootSpeedFactor : 1;
+      const crouchSpeedFactor = john.crouching ? params.crouchWalkSpeedFactor : 1;
+      john.vx = moveX * params.maxWalkSpeed * crouchSpeedFactor * glassSpeedFactor;
 
       if (Math.abs(moveX) > 0.01) {
         john.facing = moveX > 0 ? 1 : -1;
@@ -713,14 +714,28 @@ export function stepSimulation(
             john.standingOnId = null;
             john.jumpElapsed = 0;
             john.coyoteTimeRemaining = 0;
-          } else if (john.jumpBufferRemaining > TIMER_EPS) {
-            // If jump was buffered just before landing, trigger it on this landing tick
-            john.vy = initialVelocity;
-            john.grounded = false;
-            john.crouching = false;
-            john.standingOnId = null;
-            john.jumpElapsed = 0;
-            john.jumpBufferRemaining = 0;
+          } else {
+            if (prevVy < 0) {
+              if (john.sneakers > 0) {
+                // Rubber sneaker soles absorb jump landings silently while keeping momentum
+              } else if (moveY <= -params.crouchJoystickMinDownY) {
+                // Barefoot cushioned landing: silent, immediately enters crouch
+                john.crouching = true;
+                state.events.push({ type: 'cushioned_landing', x: john.x, y: john.y });
+              } else {
+                // Barefoot standing landing emits a short thud alerting nearby terrorists
+                emitNoise(state, 'jump_landing', floorIndex, john.x);
+              }
+            }
+            if (john.jumpBufferRemaining > TIMER_EPS) {
+              // If jump was buffered just before landing, trigger it on this landing tick
+              john.vy = initialVelocity;
+              john.grounded = false;
+              john.crouching = false;
+              john.standingOnId = null;
+              john.jumpElapsed = 0;
+              john.jumpBufferRemaining = 0;
+            }
           }
         } else {
           john.y = nextY;
@@ -834,8 +849,9 @@ export function stepSimulation(
 
   // 6b. Advance glass contact, footprints, and ground items
   stepGlassAndFootprints(state, dt, params);
-  if (isJohnSlowedByGlass(state, params) && !john.crouching) {
-    john.vx = moveX * params.maxWalkSpeed * params.glassBarefootSpeedFactor;
+  if (isJohnSlowedByGlass(state, params)) {
+    const crouchSpeedFactor = john.crouching ? params.crouchWalkSpeedFactor : 1;
+    john.vx = moveX * params.maxWalkSpeed * crouchSpeedFactor * params.glassBarefootSpeedFactor;
   }
   stepGroundItems(state, dt, params);
 

@@ -33,6 +33,7 @@ interface VisualSpark {
   radius: number;
   expiresAt: number;
   duration: number;
+  ring?: boolean;
 }
 
 export async function createGameRenderer(
@@ -220,6 +221,29 @@ export async function createGameRenderer(
           expiresAt: simTime + 0.26,
           duration: 0.26,
         });
+      } else if (ev.type === 'cushioned_landing') {
+        sparks.push({
+          x: ev.x,
+          y: ev.y + 0.008,
+          color: 0xcbd5e1,
+          radius: 0.036,
+          expiresAt: simTime + 0.2,
+          duration: 0.2,
+          ring: true,
+        });
+      } else if (ev.type === 'noise') {
+        if (ev.source === 'glass_barefoot' || ev.source === 'glass_sneakers' || ev.source === 'jump_landing') {
+          const isBarefootGlass = ev.source === 'glass_barefoot';
+          sparks.push({
+            x: ev.x,
+            y: ev.floorIndex * DEFAULT_SIM_PARAMS.floorHeight + 0.015,
+            color: isBarefootGlass ? 0x7dd3fc : ev.source === 'glass_sneakers' ? 0xbae6fd : 0xffd166,
+            radius: isBarefootGlass ? 0.14 : 0.09,
+            expiresAt: simTime + (isBarefootGlass ? 0.36 : 0.28),
+            duration: isBarefootGlass ? 0.36 : 0.28,
+            ring: true,
+          });
+        }
       } else if (ev.type === 'death') {
         sparks.push({
           x: ev.x,
@@ -765,8 +789,14 @@ function drawFx(
     const life = Math.max(0, Math.min(1, (s.expiresAt - now) / s.duration));
     const sx = toScreenX(s.x);
     const sy = toScreenY(s.y);
-    const r = s.radius * ppu * (1.2 - life * 0.5);
-    gfx.circle(sx, sy, r).fill({ color: s.color, alpha: life * 0.75 });
+    const r = s.ring
+      ? s.radius * ppu * (0.25 + (1 - life) * 0.75)
+      : s.radius * ppu * (1.2 - life * 0.5);
+    if (s.ring) {
+      gfx.circle(sx, sy, r).stroke({ color: s.color, width: 2, alpha: life * 0.7 });
+    } else {
+      gfx.circle(sx, sy, r).fill({ color: s.color, alpha: life * 0.75 });
+    }
   }
   sparks.length = writeIdx;
 
@@ -832,10 +862,12 @@ function drawJohn(
     });
   }
 
-  // Walk cycle stride
+  // Walk cycle stride (slower, tighter shuffle while crouch-walking)
   const isMoving = Math.abs(john.vx) > 0.02;
+  const strideFreq = john.crouching ? 8 : 14;
+  const strideAmp = john.crouching ? 0.13 : 0.24;
   const stride =
-    john.grounded && isMoving ? Math.sin(state.time * 14) * w * 0.24 : john.grounded ? 0 : w * 0.2;
+    john.grounded && isMoving ? Math.sin(state.time * strideFreq) * w * strideAmp : john.grounded ? 0 : w * 0.2;
 
   const hurt = john.hitFlashRemaining > 0;
   const skin = hurt ? 0xff9aa2 : 0xe8b48e;

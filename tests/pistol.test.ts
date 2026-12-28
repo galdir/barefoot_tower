@@ -225,7 +225,7 @@ describe('Pistola horizontal, agachar e cobertura (ADR 0003)', () => {
     expect(ductSim.john.pistolBufferRemaining).toBe(0);
   });
 
-  it('agacha imóvel no lugar, levanta imediatamente ao soltar, dispara tiro baixo e desvia de tiro alto no aberto', () => {
+  it('agacha com moveY deliberado para baixo (40% da velocidade), levanta imediatamente ao soltar, dispara tiro baixo e desvia de tiro alto no aberto', () => {
     const state = createSimulation(15, {
       ...DEFAULT_SIM_PARAMS,
       spawnX: 0.8,
@@ -239,12 +239,15 @@ describe('Pistola horizontal, agachar e cobertura (ADR 0003)', () => {
     expect(state.john.crouching).toBe(false);
     expect(state.john.vx).toBeGreaterThan(0);
 
-    // Hold down (predominantly vertical) + right: John crouches and stays immobile (vx = 0), can still turn facing
+    // Hold down + right: John crouches and moves slowly at 40% of maxWalkSpeed, updating facing
     state.john.x = 0.8;
     stepTicks(state, 10, { moveX: 0.5, moveY: -1, jump: false });
     expect(state.john.crouching).toBe(true);
-    expect(state.john.vx).toBe(0);
-    expect(state.john.x).toBeCloseTo(0.8, 6);
+    expect(state.john.vx).toBeCloseTo(
+      0.5 * DEFAULT_SIM_PARAMS.maxWalkSpeed * DEFAULT_SIM_PARAMS.crouchWalkSpeedFactor,
+      5,
+    );
+    expect(state.john.x).toBeGreaterThan(0.8);
 
     // Firing while crouched creates a low horizontal shot at leg height
     stepSimulation(state, { moveX: 0, moveY: -1, jump: false, fire: true }, DEFAULT_SIM_PARAMS);

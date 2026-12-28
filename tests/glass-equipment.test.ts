@@ -691,3 +691,155 @@ describe('Terrorist vest bypass on low shots and headshots', () => {
     expect(terr.hp).toBe(2);
   });
 });
+
+describe('glass step acoustic noise (ticket 23)', () => {
+  it('emits glass_barefoot noise alerting terrorists within 0.60 (not beyond) once per crossing', () => {
+    const state = createSimulation(101, {
+      obstacles: [
+        { id: 'sight-blocker', kind: 'metal_crate', material: 'metal', x: 1.25, y: 0, width: 0.1, height: 0.25 },
+      ],
+    });
+    const patch: GlassPatch = { id: 'noise-glass', floorIndex: 0, x: 1.0, width: 0.2 };
+    state.building.floors[0].glassPatches = [patch];
+    const nearTerr = state.terrorists[0];
+    const farTerr = state.terrorists[1];
+    placeJohn(state, 0, 0.94);
+    state.john.sneakers = 0;
+
+    // Place terrorists facing AWAY from the glass patch so only hearing turns them
+    Object.assign(nearTerr, {
+      floorIndex: 0,
+      x: 1.0 + 0.56, // inside 0.60 of John's entry X (~0.97)
+      y: 0,
+      vx: 0,
+      facing: 1,
+      mode: 'patrol',
+      pauseRemaining: 10,
+      patrolMinX: 1.4,
+      patrolMaxX: 2.0,
+      alive: true,
+      indicator: null,
+      indicatorRemaining: 0,
+    });
+    Object.assign(farTerr, {
+      floorIndex: 0,
+      x: 1.0 + 0.66, // beyond 0.60 of John's entry X (~0.97)
+      y: 0,
+      vx: 0,
+      facing: 1,
+      mode: 'patrol',
+      pauseRemaining: 10,
+      patrolMinX: 1.5,
+      patrolMaxX: 2.2,
+      alive: true,
+      indicator: null,
+      indicatorRemaining: 0,
+    });
+    state.terrorists = [nearTerr, farTerr];
+
+    const noiseEvents: string[] = [];
+    for (let i = 0; i < 30; i += 1) {
+      stepSimulation(state, { ...NEUTRAL, moveX: 1 });
+      for (const ev of state.events) {
+        if (ev.type === 'noise') noiseEvents.push(ev.source);
+      }
+      if (state.john.activeGlassId === patch.id) break;
+    }
+
+    expect(state.john.activeGlassId).toBe(patch.id);
+    expect(noiseEvents).toEqual(['glass_barefoot']);
+    expect(nearTerr.indicator).toBe('question');
+    expect(nearTerr.facing).toBe(-1);
+    expect(farTerr.indicator).toBeNull();
+    expect(farTerr.facing).toBe(1);
+
+    // Staying/moving inside the same glass patch must NOT emit repeat noise
+    let repeatNoises = 0;
+    for (let i = 0; i < 15; i += 1) {
+      stepSimulation(state, { ...NEUTRAL, moveX: 1 });
+      for (const ev of state.events) {
+        if (ev.type === 'noise' && (ev.source === 'glass_barefoot' || ev.source === 'glass_sneakers')) {
+          repeatNoises += 1;
+        }
+      }
+    }
+    expect(repeatNoises).toBe(0);
+  });
+
+  it('emits glass_sneakers noise alerting terrorists within 0.35 (not beyond) and suppresses noise under spawn protection', () => {
+    const state = createSimulation(102, {
+      obstacles: [
+        { id: 'sight-blocker', kind: 'metal_crate', material: 'metal', x: 1.15, y: 0, width: 0.08, height: 0.25 },
+      ],
+    });
+    const patch: GlassPatch = { id: 'sneaker-glass', floorIndex: 0, x: 1.0, width: 0.2 };
+    state.building.floors[0].glassPatches = [patch];
+    const nearTerr = state.terrorists[0];
+    const midTerr = state.terrorists[1];
+    placeJohn(state, 0, 0.94);
+    state.john.sneakers = 3;
+
+    Object.assign(nearTerr, {
+      floorIndex: 0,
+      x: 1.0 + 0.30, // inside 0.35
+      y: 0,
+      vx: 0,
+      facing: 1,
+      mode: 'patrol',
+      pauseRemaining: 10,
+      patrolMinX: 1.2,
+      patrolMaxX: 1.8,
+      alive: true,
+      indicator: null,
+      indicatorRemaining: 0,
+    });
+    Object.assign(midTerr, {
+      floorIndex: 0,
+      x: 1.0 + 0.42, // beyond 0.35 (would hear barefoot 0.60, not sneakers 0.35)
+      y: 0,
+      vx: 0,
+      facing: 1,
+      mode: 'patrol',
+      pauseRemaining: 10,
+      patrolMinX: 1.3,
+      patrolMaxX: 2.0,
+      alive: true,
+      indicator: null,
+      indicatorRemaining: 0,
+    });
+    state.terrorists = [nearTerr, midTerr];
+
+    const noiseEvents: string[] = [];
+    for (let i = 0; i < 30; i += 1) {
+      stepSimulation(state, { ...NEUTRAL, moveX: 1 });
+      for (const ev of state.events) {
+        if (ev.type === 'noise') noiseEvents.push(ev.source);
+      }
+      if (state.john.activeGlassId === patch.id) break;
+    }
+
+    expect(state.john.activeGlassId).toBe(patch.id);
+    expect(noiseEvents).toEqual(['glass_sneakers']);
+    expect(nearTerr.indicator).toBe('question');
+    expect(nearTerr.facing).toBe(-1);
+    expect(midTerr.indicator).toBeNull();
+    expect(midTerr.facing).toBe(1);
+
+    // Spawn protection suppresses barefoot glass noise too
+    const protState = createSimulation(103, { obstacles: [] });
+    protState.building.floors[0].glassPatches = [patch];
+    placeJohn(protState, 0, 0.94);
+    protState.john.sneakers = 0;
+    protState.john.spawnProtectionRemaining = 2;
+    const protNoises: string[] = [];
+    for (let i = 0; i < 30; i += 1) {
+      stepSimulation(protState, { ...NEUTRAL, moveX: 1 });
+      for (const ev of protState.events) {
+        if (ev.type === 'noise') protNoises.push(ev.source);
+      }
+      if (protState.john.activeGlassId === patch.id) break;
+    }
+    expect(protState.john.activeGlassId).toBe(patch.id);
+    expect(protNoises).toEqual([]);
+  });
+});

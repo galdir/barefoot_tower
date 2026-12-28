@@ -154,6 +154,14 @@ export const DEFAULT_SIM_PARAMS = {
   hearingRangeExplosion: 2.0,
   hearingRangeElevator: 1.0,
   hearingRangeDuct: 0.5,
+  hearingRangeGlassBarefoot: 0.6,
+  hearingRangeGlassSneakers: 0.35,
+  hearingRangeJumpLanding: 0.35,
+
+  /** Speed multiplier when walking while crouched (40% of maxWalkSpeed = 0.20 screen widths / s) */
+  crouchWalkSpeedFactor: 0.4,
+  /** Deliberate downward threshold on stick/input to activate crouching / crouch-walking */
+  crouchJoystickMinDownY: 0.55,
 
   /** Elevator & duct transport parameters (M1 section 6) */
   elevatorCloseDurationSec: 0.5,

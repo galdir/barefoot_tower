@@ -42,7 +42,15 @@ export type TerroristAiMode = 'patrol' | 'chase' | 'investigate';
 
 export type TerroristIndicatorKind = 'question' | 'exclamation';
 
-export type NoiseSource = 'pistol' | 'machine_gun' | 'explosion' | 'elevator' | 'duct';
+export type NoiseSource =
+  | 'pistol'
+  | 'machine_gun'
+  | 'explosion'
+  | 'elevator'
+  | 'duct'
+  | 'glass_barefoot'
+  | 'glass_sneakers'
+  | 'jump_landing';
 
 export interface NoiseEvent {
   readonly source: NoiseSource;
@@ -291,6 +299,7 @@ export type SimEvent =
       durability: number;
     }
   | { type: 'stealth_takedown'; targetId: string; x: number; y: number }
+  | { type: 'cushioned_landing'; x: number; y: number }
   | { type: 'death'; targetId: string; x: number; y: number }
   | { type: 'respawn'; targetId: string; x: number; y: number }
   | { type: 'noise'; source: NoiseSource; floorIndex: number; x: number }
@@ -412,7 +421,7 @@ export interface JohnState {
   onStairId: string | null;
   /** Accumulated idle time while stopped mid-stair outside a landing (s) */
   stairIdleTimer: number;
-  /** Whether John is currently crouched (immobile, low profile, fires low shots) */
+  /** Whether John is currently crouched (slow walk, low profile, fires low shots) */
   crouching: boolean;
   grounded: boolean;
   /** Which surface John is standing on, if any */

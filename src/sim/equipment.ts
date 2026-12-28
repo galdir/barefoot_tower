@@ -1,7 +1,7 @@
 import { DEFAULT_SIM_PARAMS, deriveJumpKinematics, type SimParams } from './params.js';
 import { nextRandom } from './rng.js';
 import { raycastCorridor } from './geometry.js';
-import { damageCrateObstacle } from './terrorists.js';
+import { damageCrateObstacle, emitNoise } from './terrorists.js';
 import type {
   FloorState,
   GlassPatch,
@@ -727,6 +727,7 @@ export function stepGlassAndFootprints(
         protectedBySneakers: true,
         damaged: false,
       });
+      emitNoise(state, 'glass_sneakers', john.floorIndex, john.x);
     } else if (john.spawnProtectionRemaining > TIMER_EPS) {
       john.activeGlassProtected = false;
       john.activeGlassPendingBreak = false;
@@ -756,6 +757,7 @@ export function stepGlassAndFootprints(
         protectedBySneakers: false,
         damaged: true,
       });
+      emitNoise(state, 'glass_barefoot', john.floorIndex, john.x);
       state.events.push({
         type: 'hit',
         targetId: 'john',

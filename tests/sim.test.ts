@@ -413,3 +413,98 @@ describe('Primeiro corredor jogável — simulação', () => {
     expect(simGren.grenades).toHaveLength(0);
   });
 });
+
+describe('Andar agachado lento (ticket 23 — revisão ADR 0003)', () => {
+  it('move a 40% da velocidade máxima com moveY <= -0,55, ignora leve diagonal, não anula vidro e mantém prioridade da escada', () => {
+    const state = createSimulation(501, {
+      spawnFloor: 0,
+      spawnX: 0.8,
+      obstacles: [],
+      terroristCount: 0,
+    });
+    state.building.floors[0].glassPatches = [];
+    state.john.spawnProtectionRemaining = 0;
+
+    // Slight downward tilt (above -0.55 threshold) must NOT trigger crouch
+    stepSimulation(state, { moveX: 0.9, moveY: -0.45, jump: false }, DEFAULT_SIM_PARAMS);
+    expect(state.john.crouching).toBe(false);
+    expect(state.john.vx).toBeCloseTo(0.9 * DEFAULT_SIM_PARAMS.maxWalkSpeed, 5);
+
+    // Deliberate downward input (S+D => moveX=1, moveY=-1) crouch-walks at 40% of maxWalkSpeed (0.20)
+    const startX = state.john.x;
+    const expectedCrouchSpeed =
+      DEFAULT_SIM_PARAMS.maxWalkSpeed * DEFAULT_SIM_PARAMS.crouchWalkSpeedFactor;
+    expect(expectedCrouchSpeed).toBeCloseTo(0.2, 6);
+    stepSimulation(state, { moveX: 1, moveY: -1, jump: false }, DEFAULT_SIM_PARAMS);
+    expect(state.john.crouching).toBe(true);
+    expect(state.john.vx).toBeCloseTo(expectedCrouchSpeed, 5);
+    expect(state.john.x - startX).toBeCloseTo(expectedCrouchSpeed * DEFAULT_SIM_PARAMS.fixedDt, 5);
+    expect(state.john.facing).toBe(1);
+
+    // Touch diagonal with moveY = -0.55 also triggers crouch-walk
+    stepSimulation(state, { moveX: -1, moveY: -0.55, jump: false }, DEFAULT_SIM_PARAMS);
+    expect(state.john.crouching).toBe(true);
+    expect(state.john.vx).toBeCloseTo(-expectedCrouchSpeed, 5);
+    expect(state.john.facing).toBe(-1);
+
+    // Walking barefoot on glass while crouched stacks glassBarefootSpeedFactor AND still damages & emits noise
+    state.building.floors[0].glassPatches = [
+      { id: 'crouch-glass', floorIndex: 0, x: 1.0, width: 0.2 },
+    ];
+    state.john.x = 0.96;
+    state.john.hp = 3;
+    state.john.sneakers = 0;
+    const glassNoises: string[] = [];
+    for (let i = 0; i < 30; i += 1) {
+      stepSimulation(state, { moveX: 1, moveY: -1, jump: false }, DEFAULT_SIM_PARAMS);
+      for (const ev of state.events) {
+        if (ev.type === 'noise') glassNoises.push(ev.source);
+      }
+      if (state.john.activeGlassId === 'crouch-glass') break;
+    }
+    expect(state.john.crouching).toBe(true);
+    expect(state.john.hp).toBe(2);
+    expect(glassNoises).toEqual(['glass_barefoot']);
+    expect(state.john.vx).toBeCloseTo(
+      expectedCrouchSpeed * DEFAULT_SIM_PARAMS.glassBarefootSpeedFactor,
+      5,
+    );
+
+    // Walking crouched off the edge of a crate preserves coyoteTime
+    const crateSim = createSimulation(502, {
+      spawnFloor: 0,
+      spawnX: 1.0,
+      obstacles: [
+        { id: 'c1', kind: 'crate', material: 'wood', x: 1.0, y: 0, width: 0.11, height: DEFAULT_SIM_PARAMS.crateHeight },
+      ],
+      terroristCount: 0,
+    });
+    crateSim.building.floors[0].glassPatches = [];
+    crateSim.john.x = 1.0 + 0.11;
+    crateSim.john.y = DEFAULT_SIM_PARAMS.crateHeight;
+    crateSim.john.grounded = true;
+    crateSim.john.standingOnId = 'c1';
+    let coyoteSeen = false;
+    for (let i = 0; i < 30; i += 1) {
+      stepSimulation(crateSim, { moveX: 1, moveY: -1, jump: false }, DEFAULT_SIM_PARAMS);
+      if (crateSim.john.coyoteTimeRemaining > 0) {
+        coyoteSeen = true;
+        break;
+      }
+    }
+    expect(coyoteSeen).toBe(true);
+    expect(crateSim.john.crouching).toBe(false);
+
+    // Priority of descending stair at upper entry over crouch/crouch-walk
+    const stairSim = createSimulation(503, { spawnFloor: 1, terroristCount: 0 });
+    stairSim.building.floors[1].glassPatches = [];
+    const stair = stairSim.building.stairs[0];
+    stairSim.john.x = stair.flights[0].endX;
+    stairSim.john.y = stairSim.building.floors[1].baseY;
+    stairSim.john.grounded = true;
+    stairSim.john.standingOnId = 'floor';
+    stepSimulation(stairSim, { moveX: 0, moveY: -1, jump: false }, DEFAULT_SIM_PARAMS);
+    expect(stairSim.john.onStairId).toBe(stair.id);
+    expect(stairSim.john.crouching).toBe(false);
+  });
+});

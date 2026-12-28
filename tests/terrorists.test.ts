@@ -1568,3 +1568,101 @@ describe('Abate furtivo pelas costas (takedown silencioso)', () => {
     expect(target.alive).toBe(true);
   });
 });
+
+describe('Ruído de aterrissagem de salto e aterrissagem amortecida (ticket 23)', () => {
+  it('alerta terrorista dentro de 0,35 tela ao aterrissar descalço em pé (e não além), e silencia ao segurar para baixo ou usar tênis', () => {
+    const expectedRanges: Array<[NoiseSource, number]> = [
+      ['glass_barefoot', 0.6],
+      ['glass_sneakers', 0.35],
+      ['jump_landing', 0.35],
+    ];
+    for (const [src, range] of expectedRanges) {
+      expect(getHearingRange(src, DEFAULT_SIM_PARAMS)).toBe(range);
+    }
+
+    // 1. Barefoot standing jump landing emits jump_landing noise alerting near (0.30) but not far (0.42)
+    const sim = createSimulation(401, {
+      spawnFloor: 0,
+      spawnX: 1.0,
+      terroristCount: 2,
+      obstacles: [
+        { id: 'sight-blocker', kind: 'metal_crate', material: 'metal', x: 1.15, y: 0, width: 0.08, height: 0.25 },
+      ],
+    });
+    sim.building.floors[0].glassPatches = [];
+    sim.john.spawnProtectionRemaining = 0;
+    sim.john.sneakers = 0;
+    const near = sim.terrorists[0];
+    const far = sim.terrorists[1];
+    placeTerrorist(near, 0, 1.3, 1, { pauseRemaining: 10, mode: 'patrol', patrolMinX: 1.25, patrolMaxX: 1.9 });
+    placeTerrorist(far, 0, 1.42, 1, { pauseRemaining: 10, mode: 'patrol', patrolMinX: 1.3, patrolMaxX: 2.0 });
+
+    const landingNoises: string[] = [];
+    stepSimulation(sim, { moveX: 0, moveY: 0, jump: true }, DEFAULT_SIM_PARAMS);
+    for (let i = 0; i < 45; i += 1) {
+      stepSimulation(sim, { moveX: 0, moveY: 0, jump: false }, DEFAULT_SIM_PARAMS);
+      for (const ev of sim.events) {
+        if (ev.type === 'noise') landingNoises.push(ev.source);
+      }
+      if (sim.john.grounded) break;
+    }
+    expect(landingNoises).toEqual(['jump_landing']);
+    expect(near.indicator).toBe('question');
+    expect(near.facing).toBe(-1);
+    expect(far.indicator).toBeNull();
+    expect(far.facing).toBe(1);
+
+    // 2. Barefoot cushioned landing (holding down at touchdown) is silent and enters crouch immediately
+    const cush = createSimulation(402, {
+      spawnFloor: 0,
+      spawnX: 1.0,
+      terroristCount: 1,
+      obstacles: [],
+    });
+    cush.building.floors[0].glassPatches = [];
+    cush.john.spawnProtectionRemaining = 0;
+    cush.john.sneakers = 0;
+    const cushTerr = cush.terrorists[0];
+    placeTerrorist(cushTerr, 0, 1.25, 1, { pauseRemaining: 10, mode: 'patrol', patrolMinX: 1.2, patrolMaxX: 1.8 });
+
+    const cushNoises: string[] = [];
+    stepSimulation(cush, { moveX: 0, moveY: 0, jump: true }, DEFAULT_SIM_PARAMS);
+    for (let i = 0; i < 45; i += 1) {
+      stepSimulation(cush, { moveX: 0, moveY: -1, jump: false }, DEFAULT_SIM_PARAMS);
+      for (const ev of cush.events) {
+        if (ev.type === 'noise') cushNoises.push(ev.source);
+      }
+      if (cush.john.grounded) break;
+    }
+    expect(cushNoises).toEqual([]);
+    expect(cush.john.crouching).toBe(true);
+    expect(cushTerr.indicator).toBeNull();
+    expect(cushTerr.facing).toBe(1);
+
+    // 3. Sneaker standing landing is also completely silent
+    const sneak = createSimulation(403, {
+      spawnFloor: 0,
+      spawnX: 1.0,
+      terroristCount: 1,
+      obstacles: [],
+    });
+    sneak.building.floors[0].glassPatches = [];
+    sneak.john.spawnProtectionRemaining = 0;
+    sneak.john.sneakers = 2;
+    const sneakTerr = sneak.terrorists[0];
+    placeTerrorist(sneakTerr, 0, 1.25, 1, { pauseRemaining: 10, mode: 'patrol', patrolMinX: 1.2, patrolMaxX: 1.8 });
+
+    const sneakNoises: string[] = [];
+    stepSimulation(sneak, { moveX: 0, moveY: 0, jump: true }, DEFAULT_SIM_PARAMS);
+    for (let i = 0; i < 45; i += 1) {
+      stepSimulation(sneak, { moveX: 0, moveY: 0, jump: false }, DEFAULT_SIM_PARAMS);
+      for (const ev of sneak.events) {
+        if (ev.type === 'noise') sneakNoises.push(ev.source);
+      }
+      if (sneak.john.grounded) break;
+    }
+    expect(sneakNoises).toEqual([]);
+    expect(sneakTerr.indicator).toBeNull();
+    expect(sneakTerr.facing).toBe(1);
+  });
+});

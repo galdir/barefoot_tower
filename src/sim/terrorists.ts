@@ -336,6 +336,12 @@ export function getHearingRange(
       return params.hearingRangeElevator;
     case 'duct':
       return params.hearingRangeDuct;
+    case 'glass_barefoot':
+      return params.hearingRangeGlassBarefoot;
+    case 'glass_sneakers':
+      return params.hearingRangeGlassSneakers;
+    case 'jump_landing':
+      return params.hearingRangeJumpLanding;
   }
 }
 
