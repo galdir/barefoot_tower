@@ -94,6 +94,16 @@ export {
   stepMachineGunRespawn,
 } from './weapons.js';
 export {
+  RACE_SEGMENT_LIBRARY,
+  RACE_TIME_EPS,
+  buildRaceState,
+  getRaceShooterMuzzle,
+  isJohnTouchingRaceLadder,
+  startRace,
+  stepRace,
+  stepRacePostPhase,
+} from './race.js';
+export {
   NEUTRAL_INPUT,
   type ActiveWeaponKind,
   type BloodFootprint,
@@ -123,8 +133,15 @@ export {
   type ObstacleKind,
   type ObstacleMaterial,
   type PlayerInput,
+  type RaceOutcome,
+  type RaceSegmentTemplate,
+  type RaceShooterPhase,
+  type RaceShooterPose,
+  type RaceShooterState,
+  type RaceState,
   type RayHit,
   type RoundPhase,
+  type RoundStats,
   type SimEvent,
   type SimState,
   type ShotHeight,

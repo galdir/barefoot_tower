@@ -210,12 +210,12 @@ describe('Classificação — corte às 4:00, trânsito e extração antecipada'
       vest: 1,
     });
 
-    // After 10 s transition completes automatically, exposes race_ready
+    // After 10 s transition completes automatically, starts the final race
     stepTicks(state, 10 * 60 - 1);
     expect(state.phase).toBe('classification');
     stepTicks(state, 1);
-    expect(state.phase).toBe('race_ready');
-    expect(state.events.some((e) => e.type === 'race_ready')).toBe(true);
+    expect(state.phase).toBe('race');
+    expect(state.events.some((e) => e.type === 'race_started')).toBe(true);
   });
 
   it('classifica John vivo com cartão em escada, elevador ou duto às 4:00', () => {

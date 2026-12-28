@@ -665,3 +665,45 @@ body,
     font-size: 11px;
   }
 }
+
+.race-progress-wrap {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(72%, 340px);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(9, 13, 26, 0.78);
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  z-index: 12;
+  pointer-events: none;
+}
+
+.race-progress-bar {
+  flex: 1;
+  height: 8px;
+  border-radius: 999px;
+  background: rgba(51, 65, 85, 0.75);
+  overflow: hidden;
+}
+
+.race-progress-fill {
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, #38bdf8, #4ade80);
+  border-radius: 999px;
+  transition: width 60ms linear;
+}
+
+.race-progress-label {
+  font-size: 11px;
+  font-weight: 700;
+  color: #e2e8f0;
+  min-width: 30px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}

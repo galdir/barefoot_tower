@@ -1,4 +1,4 @@
-export type ObstacleKind = 'desk' | 'crate' | 'metal_crate' | 'closed_door';
+export type ObstacleKind = 'desk' | 'crate' | 'metal_crate' | 'closed_door' | 'platform';
 
 export type ObstacleMaterial = 'wood' | 'metal' | 'closed_door';
 
@@ -75,7 +75,105 @@ export type ActiveWeaponKind = 'pistol' | SpecialWeaponKind;
 
 export type GroundItemKind = 'sneakers' | 'vest' | 'card' | SpecialWeaponKind;
 
-export type RoundPhase = 'survival' | 'classification' | 'race_ready' | 'eliminated_no_card';
+export type RoundPhase =
+  | 'survival'
+  | 'classification'
+  | 'race_ready'
+  | 'race'
+  | 'victory'
+  | 'defeat'
+  | 'scoreboard'
+  | 'eliminated_no_card';
+
+export type RaceOutcome = 'victory' | 'death' | 'timeout' | null;
+
+export type RaceShooterPose = 'crouched' | 'standing_crate' | 'mezzanine';
+
+export type RaceShooterPhase = 'idle' | 'warning' | 'firing' | 'deactivated';
+
+export interface RaceShooterState {
+  readonly id: string;
+  readonly sectorIndex: 0 | 1 | 2;
+  /** Horizontal center X in screen-width units */
+  readonly x: number;
+  /** Feet world Y in screen-width units */
+  readonly y: number;
+  /** Direction the shooter fires (normally -1 toward the incoming John) */
+  facing: Facing;
+  readonly pose: RaceShooterPose;
+  /** Horizontal bullet height emitted by this shooter */
+  readonly shotHeight: ShotHeight;
+  /** Hurtbox height (0.0832 for crouched, johnHeight for standing/mezzanine) */
+  readonly height: number;
+  hp: number;
+  alive: boolean;
+  phase: RaceShooterPhase;
+  /** True if John has crossed past shooter.x since last activation */
+  passed: boolean;
+  /** Remaining warning windup before the first shot (s) */
+  warningRemaining: number;
+  /** Remaining cooldown between shots after warning finishes (s) */
+  fireCooldown: number;
+  /** Remaining visual hit flash timer (s) */
+  hitFlashRemaining: number;
+}
+
+export interface RaceSegmentTemplate {
+  readonly id: string;
+  readonly sectorIndex: 0 | 1 | 2;
+  /** Length of the segment in screen widths */
+  readonly width: number;
+  readonly obstacles: readonly Omit<Obstacle, 'id'>[];
+  readonly glassPatches: readonly { readonly offsetX: number; readonly width: number }[];
+  readonly shooters: readonly {
+    readonly offsetX: number;
+    readonly y: number;
+    readonly pose: RaceShooterPose;
+    readonly shotHeight: ShotHeight;
+  }[];
+}
+
+export interface RaceState {
+  /** Elapsed time inside the race phase (s), starts at 0 on launch */
+  elapsed: number;
+  /** Hard time limit (50.000 s) */
+  readonly timeLimitSec: number;
+  /** Total corridor width (15 screen widths) */
+  readonly corridorWidth: number;
+  /** Sector width (5 screen widths) */
+  readonly sectorWidth: number;
+  /** X center of the roof ladder goal */
+  readonly ladderX: number;
+  /** Ladder capture half width */
+  readonly ladderHalfWidth: number;
+  /** Chosen segment IDs for each sector (for reproducibility / inspection) */
+  readonly segmentIds: readonly string[];
+  /** Obstacles in the race corridor (floor Y = 0) */
+  obstacles: Obstacle[];
+  /** Glass patches in the race corridor (6..9 total) */
+  glassPatches: GlassPatch[];
+  /** Stationary race shooters (1 in S1, 2 in S2, 3 in S3 = 6 total) */
+  shooters: RaceShooterState[];
+  /** Outcome once race finishes */
+  outcome: RaceOutcome;
+  /** Max horizontal progress reached by John in [0, 1] */
+  maxProgress: number;
+  /** Remaining time on the victory (10 s) or defeat (5 s) banner */
+  resultRemaining: number;
+  /** Remaining time on the individual scoreboard (5 s) */
+  scoreboardRemaining: number;
+}
+
+export interface RoundStats {
+  terroristsEliminated: number;
+  raceShootersEliminated: number;
+  deaths: number;
+  maxTimeAliveSec: number;
+  currentAliveSec: number;
+  cardsCollected: number;
+  raceProgress: number;
+  sessionWins: number;
+}
 
 export type ClassificationReason = 'time_limit' | 'early_extraction' | null;
 
@@ -360,7 +458,12 @@ export type SimEvent =
       finalist: FinalistLaunchState;
     }
   | { type: 'eliminated_no_card'; time: number; cause: 'no_card' | 'dead' }
-  | { type: 'race_ready'; finalist: FinalistLaunchState };
+  | { type: 'race_ready'; finalist: FinalistLaunchState }
+  | { type: 'race_started'; finalist: FinalistLaunchState; segmentIds: readonly string[] }
+  | { type: 'race_shooter_warning'; shooterId: string; x: number; y: number; shotHeight: ShotHeight }
+  | { type: 'race_victory'; time: number; progress: number }
+  | { type: 'race_defeat'; time: number; cause: 'death' | 'timeout'; progress: number }
+  | { type: 'scoreboard_started'; outcome: RaceOutcome };
 
 export interface StairFlight {
   readonly fromFloor: number;
@@ -581,6 +684,10 @@ export interface SimState {
   finalistLaunch: FinalistLaunchState | null;
   /** Number of times John collected a card in the current round */
   cardsCollected: number;
+  /** Active final-race state once the race starts (null during survival) */
+  race: RaceState | null;
+  /** Round statistics for the individual scoreboard */
+  stats: RoundStats;
   john: JohnState;
   terrorists: TerroristState[];
   camera: CameraState;

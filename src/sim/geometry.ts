@@ -130,8 +130,9 @@ export function raycastCorridor(
     tryHit((corridor.width - ox) / dx, -1, 0, 'wall', 'right-wall');
   }
 
-  // Obstacles
+  // Obstacles (one-way scaffold/mezzanine platforms do not block horizontal rays)
   for (const obs of corridor.obstacles) {
+    if (obs.kind === 'platform') continue;
     const hit = intersectRayAabb(
       ox,
       oy,

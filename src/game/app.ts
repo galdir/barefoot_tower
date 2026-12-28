@@ -4,6 +4,7 @@ import {
   createFixedClock,
   createSimulation,
   resetClockBaseline,
+  startRace,
   stepFixedClock,
   stepSimulation,
   type SimState,
@@ -68,7 +69,7 @@ export async function mountGame(root: HTMLElement): Promise<void> {
           <div class="hud-actions">
             ${
               import.meta.env.DEV
-                ? '<select class="icon-btn" id="dev-floor-select" aria-label="Andar inicial (dev)" title="Escolher andar de nascimento (apenas dev)"><option value="0">A1</option><option value="1">A2</option><option value="2">A3</option><option value="3">A4</option><option value="4">A5</option></select><select class="icon-btn" id="dev-equip-select" aria-label="Equipamento inicial (dev)" title="Escolher equipamento (apenas dev)"><option value="0-0">Descalço</option><option value="3-0">Tênis 3</option><option value="0-3">Colete 3</option><option value="3-3">Tênis+Colete</option></select><button type="button" class="icon-btn" id="dev-time-plus30" title="Avançar 30 s (apenas dev)">+30s</button><button type="button" class="icon-btn" id="dev-time-warn" title="Ir para 3:48 (apenas dev)">3:48</button><button type="button" class="icon-btn" id="dev-debug-btn" title="Alternar FPS e colisões (F3)">Debug</button>'
+                ? '<select class="icon-btn" id="dev-floor-select" aria-label="Andar inicial (dev)" title="Escolher andar de nascimento (apenas dev)"><option value="0">A1</option><option value="1">A2</option><option value="2">A3</option><option value="3">A4</option><option value="4">A5</option></select><select class="icon-btn" id="dev-equip-select" aria-label="Equipamento inicial (dev)" title="Escolher equipamento (apenas dev)"><option value="0-0">Descalço</option><option value="3-0">Tênis 3</option><option value="0-3">Colete 3</option><option value="3-3">Tênis+Colete</option></select><button type="button" class="icon-btn" id="dev-time-plus30" title="Avançar 30 s (apenas dev)">+30s</button><button type="button" class="icon-btn" id="dev-time-warn" title="Ir para 3:48 (apenas dev)">3:48</button><button type="button" class="icon-btn" id="dev-race-btn" title="Iniciar corrida final diretamente (apenas dev)">Corrida</button><button type="button" class="icon-btn" id="dev-debug-btn" title="Alternar FPS e colisões (F3)">Debug</button>'
                 : ''
             }
             ${
@@ -81,6 +82,12 @@ export async function mountGame(root: HTMLElement): Promise<void> {
 
         <div class="viewport-frame" id="viewport-frame">
           <div class="survival-banner hidden" id="survival-banner" role="status" aria-live="polite"></div>
+          <div class="race-progress-wrap hidden" id="race-progress-wrap" aria-label="Progresso na corrida final">
+            <div class="race-progress-bar">
+              <div class="race-progress-fill" id="race-progress-fill"></div>
+            </div>
+            <span class="race-progress-label" id="race-progress-label">0%</span>
+          </div>
           <div class="elevator-selector hidden" id="elevator-selector" role="dialog" aria-label="Escolher andar do elevador">
             <span class="elevator-selector-title">Andar</span>
             <button type="button" class="elevator-floor-btn elevator-roof-btn hidden" id="elevator-roof-btn">TELHADO</button>
@@ -110,9 +117,9 @@ export async function mountGame(root: HTMLElement): Promise<void> {
             <button type="button" class="play-btn" id="retry-round-btn">Tentar novamente</button>
           </div>
           <div class="phase-overlay hidden" id="race-ready-overlay" role="status" aria-live="polite">
-            <div class="phase-kicker">CORRIDA FINAL</div>
-            <div class="phase-title">LARGADA LIBERADA!</div>
-            <p class="phase-desc">Estado de largada pronto para o corredor final.</p>
+            <div class="phase-kicker" id="race-result-kicker">CORRIDA FINAL</div>
+            <div class="phase-title" id="race-result-title">REFÉNS A SALVO!</div>
+            <p class="phase-desc" id="race-result-desc">O helicóptero retirou os reféns e o John saltou pela fachada.</p>
             <div class="phase-resources" id="race-ready-resources"></div>
             <button type="button" class="play-btn" id="race-restart-btn">Nova tentativa</button>
           </div>
@@ -151,6 +158,9 @@ export async function mountGame(root: HTMLElement): Promise<void> {
   const hudTime = mustGet<HTMLElement>(root, '#hud-time');
   const viewportFrame = mustGet<HTMLElement>(root, '#viewport-frame');
   const survivalBanner = mustGet<HTMLElement>(root, '#survival-banner');
+  const raceProgressWrap = mustGet<HTMLElement>(root, '#race-progress-wrap');
+  const raceProgressFill = mustGet<HTMLElement>(root, '#race-progress-fill');
+  const raceProgressLabel = mustGet<HTMLElement>(root, '#race-progress-label');
   const elevatorSelector = mustGet<HTMLElement>(root, '#elevator-selector');
   const elevatorRoofBtn = mustGet<HTMLButtonElement>(root, '#elevator-roof-btn');
   const elevatorCancelBtn = mustGet<HTMLButtonElement>(root, '#elevator-cancel-btn');
@@ -166,6 +176,9 @@ export async function mountGame(root: HTMLElement): Promise<void> {
   const eliminatedDesc = mustGet<HTMLElement>(root, '#eliminated-desc');
   const retryRoundBtn = mustGet<HTMLButtonElement>(root, '#retry-round-btn');
   const raceReadyOverlay = mustGet<HTMLElement>(root, '#race-ready-overlay');
+  const raceResultKicker = mustGet<HTMLElement>(root, '#race-result-kicker');
+  const raceResultTitle = mustGet<HTMLElement>(root, '#race-result-title');
+  const raceResultDesc = mustGet<HTMLElement>(root, '#race-result-desc');
   const raceReadyResources = mustGet<HTMLElement>(root, '#race-ready-resources');
   const raceRestartBtn = mustGet<HTMLButtonElement>(root, '#race-restart-btn');
   const controlsBar = mustGet<HTMLElement>(root, '#controls-bar');
@@ -187,6 +200,9 @@ export async function mountGame(root: HTMLElement): Promise<void> {
     : null;
   const devTimeWarn = import.meta.env.DEV
     ? root.querySelector<HTMLButtonElement>('#dev-time-warn')
+    : null;
+  const devRaceBtn = import.meta.env.DEV
+    ? root.querySelector<HTMLButtonElement>('#dev-race-btn')
     : null;
 
   const input = createInputController();
@@ -464,6 +480,27 @@ export async function mountGame(root: HTMLElement): Promise<void> {
         advanceSurvivalTime(sim, warnTarget - sim.time, DEFAULT_SIM_PARAMS);
       }
     });
+    devRaceBtn?.addEventListener('click', () => {
+      const [snk, vst] = (devEquipSelect?.value ?? '0-0').split('-').map((n) => Number.parseInt(n, 10) || 0);
+      sim = createSimulation(DEFAULT_SEED, {
+        initialSneakers: snk,
+        initialVest: vst,
+      });
+      startRace(
+        sim,
+        {
+          hp: DEFAULT_SIM_PARAMS.johnMaxHp,
+          maxHp: DEFAULT_SIM_PARAMS.johnMaxHp,
+          specialWeapon: null,
+          specialAmmo: 0,
+          sneakers: snk,
+          vest: vst,
+        },
+        DEFAULT_SIM_PARAMS,
+      );
+      input.neutralize();
+      resetClockBaseline(clock, null);
+    });
     window.addEventListener('keydown', (e) => {
       if (e.code === 'F3') {
         e.preventDefault();
@@ -557,10 +594,22 @@ export async function mountGame(root: HTMLElement): Promise<void> {
       hudAmmo.dataset.weapon = 'pistol';
     }
 
-    const totalSec = Math.floor(Math.min(sim.time, DEFAULT_SIM_PARAMS.survivalDurationSec));
-    const mins = Math.floor(totalSec / 60);
-    const secs = totalSec % 60;
-    hudTime.textContent = `${mins}:${String(secs).padStart(2, '0')}`;
+    const inRace = sim.phase === 'race' && sim.race !== null;
+    if (inRace && sim.race) {
+      const rem = Math.max(0, sim.race.timeLimitSec - sim.race.elapsed);
+      hudTime.textContent = `${rem.toFixed(1)}s`;
+      hudFloor.textContent = `Setor ${Math.min(3, Math.floor(sim.john.x / sim.race.sectorWidth) + 1)}/3`;
+      const pct = Math.round(Math.max(0, Math.min(1, sim.john.x / sim.race.ladderX)) * 100);
+      raceProgressWrap.classList.remove('hidden');
+      raceProgressFill.style.width = `${pct}%`;
+      raceProgressLabel.textContent = `${pct}%`;
+    } else {
+      raceProgressWrap.classList.add('hidden');
+      const totalSec = Math.floor(Math.min(sim.time, DEFAULT_SIM_PARAMS.survivalDurationSec));
+      const mins = Math.floor(totalSec / 60);
+      const secs = totalSec % 60;
+      hudTime.textContent = `${mins}:${String(secs).padStart(2, '0')}`;
+    }
     const isWarn60 =
       sim.phase === 'survival' &&
       sim.time >= DEFAULT_SIM_PARAMS.survivalWarn60Sec &&
@@ -634,10 +683,37 @@ export async function mountGame(root: HTMLElement): Promise<void> {
         : 'Você não possuía um cartão de acesso às 4:00.';
     }
 
-    const isRaceReady = sim.phase === 'race_ready';
-    raceReadyOverlay.classList.toggle('hidden', !isRaceReady);
-    if (isRaceReady && sim.finalistLaunch) {
-      raceReadyResources.textContent = formatResources(sim.finalistLaunch);
+    const showRaceOutcome =
+      sim.phase === 'victory' ||
+      sim.phase === 'defeat' ||
+      sim.phase === 'scoreboard' ||
+      sim.phase === 'race_ready';
+    raceReadyOverlay.classList.toggle('hidden', !showRaceOutcome);
+    if (showRaceOutcome) {
+      if (sim.phase === 'victory') {
+        raceResultKicker.textContent = 'RESGATE NO TELHADO';
+        raceResultTitle.textContent = 'REFÉNS A SALVO!';
+        raceResultDesc.textContent = 'Helicóptero retirado. John saltou pela fachada e sobreviveu.';
+        raceReadyResources.textContent = `Tempo: ${sim.race?.elapsed.toFixed(2) ?? '0.00'}s • Progresso: 100% • Vitórias na sessão: ${sim.stats.sessionWins}`;
+      } else if (sim.phase === 'defeat') {
+        const timeout = sim.race?.outcome === 'timeout';
+        raceResultKicker.textContent = 'TELHADO PERDIDO';
+        raceResultTitle.textContent = timeout ? 'TEMPO ESGOTADO' : 'MORTE NA CORRIDA';
+        raceResultDesc.textContent = timeout
+          ? 'O limite de 50 s expirou antes de tocar a escada.'
+          : 'O John foi eliminado no corredor final.';
+        raceReadyResources.textContent = `Progresso: ${Math.round((sim.race?.maxProgress ?? 0) * 100)}% • Atiradores abatidos: ${sim.stats.raceShootersEliminated}`;
+      } else if (sim.phase === 'scoreboard') {
+        raceResultKicker.textContent = 'PLACAR INDIVIDUAL';
+        raceResultTitle.textContent = sim.race?.outcome === 'victory' ? 'VITÓRIA' : 'DERROTA';
+        raceResultDesc.textContent = `Eliminações: ${sim.stats.terroristsEliminated + sim.stats.raceShootersEliminated} • Mortes: ${sim.stats.deaths} • Maior tempo vivo: ${sim.stats.maxTimeAliveSec.toFixed(1)}s`;
+        raceReadyResources.textContent = `Cartões: ${sim.stats.cardsCollected} • Progresso: ${Math.round((sim.race?.maxProgress ?? 0) * 100)}% • Vitórias: ${sim.stats.sessionWins}`;
+      } else if (sim.finalistLaunch) {
+        raceResultKicker.textContent = 'CORRIDA FINAL';
+        raceResultTitle.textContent = 'LARGADA LIBERADA!';
+        raceResultDesc.textContent = 'Estado de largada pronto para o corredor final.';
+        raceReadyResources.textContent = formatResources(sim.finalistLaunch);
+      }
     }
 
     rafId = window.requestAnimationFrame(tickFrame);

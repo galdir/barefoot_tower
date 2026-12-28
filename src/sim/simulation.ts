@@ -17,6 +17,11 @@ import {
 import { DEFAULT_SIM_PARAMS, deriveJumpKinematics, type SimParams } from './params.js';
 import { normalizeSeed } from './rng.js';
 import {
+  startRace,
+  stepRace,
+  stepRacePostPhase,
+} from './race.js';
+import {
   TIMER_EPS,
   corridorForFloor,
   createTerrorists,
@@ -163,6 +168,17 @@ export function createSimulation(seed: number, options?: SimulationOptions): Sim
     survivalEndReason: null,
     finalistLaunch: null,
     cardsCollected: 0,
+    race: null,
+    stats: {
+      terroristsEliminated: 0,
+      raceShootersEliminated: 0,
+      deaths: 0,
+      maxTimeAliveSec: 0,
+      currentAliveSec: 0,
+      cardsCollected: 0,
+      raceProgress: 0,
+      sessionWins: 0,
+    },
     john: {
       x: spawnX,
       y: spawnY,
@@ -391,11 +407,16 @@ export function stepSimulation(
     state.classificationRemaining = decrementTimer(state.classificationRemaining, dt);
     if (state.classificationRemaining <= TIMER_EPS) {
       state.classificationRemaining = 0;
-      state.phase = 'race_ready';
-      if (state.finalistLaunch) {
-        state.events.push({ type: 'race_ready', finalist: state.finalistLaunch });
-      }
+      startRace(state, state.finalistLaunch ?? undefined, params);
     }
+    return;
+  }
+  if (state.phase === 'race') {
+    stepRace(state, input, params);
+    return;
+  }
+  if (state.phase === 'victory' || state.phase === 'defeat' || state.phase === 'scoreboard') {
+    stepRacePostPhase(state, params);
     return;
   }
   if (state.phase === 'race_ready' || state.phase === 'eliminated_no_card') {
@@ -405,6 +426,18 @@ export function stepSimulation(
     classifyRound(state, 'time_limit', params);
     return;
   }
+
+  if (john.alive) {
+    state.stats.currentAliveSec += dt;
+    if (state.stats.currentAliveSec > state.stats.maxTimeAliveSec) {
+      state.stats.maxTimeAliveSec = state.stats.currentAliveSec;
+    }
+  } else {
+    state.stats.currentAliveSec = 0;
+  }
+
+  // Sync scoreboard stats with live survival counters
+  state.stats.cardsCollected = state.cardsCollected;
 
   // Decrement timers cleanly (with float tolerance so exact tick limits match spec)
   john.pistolCooldown = decrementTimer(john.pistolCooldown, dt);
@@ -1316,6 +1349,7 @@ function stepBullets(state: SimState, dt: number, params: SimParams): void {
       terr.deathX = terr.x;
       terr.deathY = terr.y;
       dropTerroristEquipment(state, terr, params);
+      state.stats.terroristsEliminated += 1;
       state.events.push({ type: 'death', targetId: terr.id, x: terr.x, y: terr.y });
     }
   }

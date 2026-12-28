@@ -3,6 +3,7 @@ import {
   DEFAULT_SIM_PARAMS,
   computeGrenadeVelocity,
   getMuzzlePosition,
+  getRaceShooterMuzzle,
   getTerroristMuzzle,
   isJohnHiddenInTransport,
   predictGrenadeTrajectory,
@@ -338,25 +339,51 @@ export async function createGameRenderer(
     const toScreenX = (worldX: number) => (worldX - camLeft) * ppu;
     const toScreenY = (worldY: number) => (camTop - worldY) * ppu;
 
-    drawBackdrop(
-      backdropGfx,
-      accessesGfx,
-      dimOverlayGfx,
-      floorLabels,
-      state,
-      activeParams,
-      viewW,
-      viewH,
-      ppu,
-      toScreenX,
-      toScreenY,
-    );
-    const visibleObstacles = state.building.floors.flatMap((f) => f.obstacles);
-    drawGlassPatches(glassGfx, state, activeParams, viewW, viewH, ppu, toScreenX, toScreenY);
-    drawFootprints(footprintsGfx, state, ppu, toScreenX, toScreenY);
-    drawObstacles(obstaclesGfx, visibleObstacles, ppu, toScreenX, toScreenY);
-    drawGroundItems(itemsGfx, state, ppu, toScreenX, toScreenY);
-    drawTerrorists(terroristsGfx, state, activeParams, ppu, toScreenX, toScreenY);
+    if (
+      state.race &&
+      (state.phase === 'race' ||
+        state.phase === 'victory' ||
+        state.phase === 'defeat' ||
+        state.phase === 'scoreboard')
+    ) {
+      drawRaceBackdropAndLadder(
+        backdropGfx,
+        accessesGfx,
+        dimOverlayGfx,
+        floorLabels,
+        state,
+        activeParams,
+        viewW,
+        viewH,
+        toScreenX,
+        toScreenY,
+      );
+      drawRaceGlassPatches(glassGfx, state, ppu, toScreenX, toScreenY);
+      footprintsGfx.clear();
+      itemsGfx.clear();
+      drawObstacles(obstaclesGfx, state.race.obstacles, ppu, toScreenX, toScreenY);
+      drawRaceShooters(terroristsGfx, state, activeParams, ppu, toScreenX, toScreenY);
+    } else {
+      drawBackdrop(
+        backdropGfx,
+        accessesGfx,
+        dimOverlayGfx,
+        floorLabels,
+        state,
+        activeParams,
+        viewW,
+        viewH,
+        ppu,
+        toScreenX,
+        toScreenY,
+      );
+      const visibleObstacles = state.building.floors.flatMap((f) => f.obstacles);
+      drawGlassPatches(glassGfx, state, activeParams, viewW, viewH, ppu, toScreenX, toScreenY);
+      drawFootprints(footprintsGfx, state, ppu, toScreenX, toScreenY);
+      drawObstacles(obstaclesGfx, visibleObstacles, ppu, toScreenX, toScreenY);
+      drawGroundItems(itemsGfx, state, ppu, toScreenX, toScreenY);
+      drawTerrorists(terroristsGfx, state, activeParams, ppu, toScreenX, toScreenY);
+    }
     drawJohn(johnGfx, respawnText, actionBadgeText, state, activeParams, ppu, toScreenX, toScreenY);
     drawBullets(bulletsGfx, state, ppu, toScreenX, toScreenY);
     drawGrenadesAndPreview(bulletsGfx, state, activeParams, ppu, toScreenX, toScreenY);
@@ -375,6 +402,168 @@ export async function createGameRenderer(
   };
 
   return { app, render, recordEvents, resize, destroy };
+}
+
+function drawRaceBackdropAndLadder(
+  gfx: Graphics,
+  accessesGfx: Graphics,
+  dimGfx: Graphics,
+  floorLabels: Text[],
+  state: SimState,
+  params: SimParams,
+  viewW: number,
+  viewH: number,
+  toScreenX: (x: number) => number,
+  toScreenY: (y: number) => number,
+) {
+  gfx.clear();
+  accessesGfx.clear();
+  dimGfx.clear();
+  for (const label of floorLabels) {
+    label.visible = false;
+  }
+
+  const race = state.race!;
+  const yTop = toScreenY(params.floorHeight);
+  const yBottom = toScreenY(0);
+  const corridorPxH = yBottom - yTop;
+
+  // Outer night sky above and below the single centered race corridor
+  gfx.rect(0, 0, viewW, viewH).fill(0x090d1a);
+  // Active centered corridor interior
+  gfx.rect(0, yTop, viewW, corridorPxH).fill(0x1e263b);
+  gfx.rect(0, yTop + corridorPxH * 0.68, viewW, corridorPxH * 0.32).fill(0x171e30);
+  // Concrete ceiling & floor slabs
+  gfx.rect(0, yTop - 6, viewW, 8).fill(0x334155);
+  gfx.rect(0, yBottom, viewW, 10).fill(0x475569);
+  gfx.rect(0, yBottom, viewW, 2).fill(0x94a3b8);
+
+  // Subtle sector boundary markers at x = 5 and x = 10
+  for (let s = 1; s < 3; s += 1) {
+    const sx = toScreenX(s * race.sectorWidth);
+    if (sx < -10 || sx > viewW + 10) continue;
+    gfx.moveTo(sx, yTop).lineTo(sx, yBottom).stroke({ color: 0x38bdf8, width: 2, alpha: 0.35 });
+  }
+
+  // Roof ladder goal at the right end of the corridor
+  const ladLeft = toScreenX(race.ladderX - race.ladderHalfWidth * 0.6);
+  const ladRight = toScreenX(race.ladderX + race.ladderHalfWidth * 0.6);
+  const ladW = ladRight - ladLeft;
+  accessesGfx.rect(ladLeft, yTop, ladW, corridorPxH).fill({ color: 0x22c55e, alpha: 0.14 });
+  accessesGfx.moveTo(ladLeft, yTop).lineTo(ladLeft, yBottom).stroke({ color: 0xfacc15, width: 3 });
+  accessesGfx.moveTo(ladRight, yTop).lineTo(ladRight, yBottom).stroke({ color: 0xfacc15, width: 3 });
+  const rungCount = 8;
+  for (let r = 1; r <= rungCount; r += 1) {
+    const ry = yTop + (corridorPxH / (rungCount + 1)) * r;
+    accessesGfx.moveTo(ladLeft, ry).lineTo(ladRight, ry).stroke({ color: 0xfde047, width: 2 });
+  }
+  // Subtle roof glow beacon above the ladder
+  accessesGfx.circle((ladLeft + ladRight) * 0.5, yTop + 10, 7).fill({ color: 0x4ade80, alpha: 0.85 });
+
+  // Soft vignette bands above and below the single corridor to preserve focus
+  dimGfx.rect(0, 0, viewW, Math.max(0, yTop - 6)).fill({ color: 0x050812, alpha: 0.65 });
+  dimGfx.rect(0, yBottom + 10, viewW, Math.max(0, viewH - (yBottom + 10))).fill({
+    color: 0x050812,
+    alpha: 0.65,
+  });
+}
+
+function drawRaceGlassPatches(
+  gfx: Graphics,
+  state: SimState,
+  ppu: number,
+  toScreenX: (x: number) => number,
+  toScreenY: (y: number) => number,
+) {
+  gfx.clear();
+  const race = state.race;
+  if (!race) return;
+  const floorY = toScreenY(0);
+  for (const patch of race.glassPatches) {
+    const sx = toScreenX(patch.x);
+    const sw = patch.width * ppu;
+    gfx.rect(sx, floorY - 3, sw, 5).fill({ color: 0x67e8f9, alpha: 0.72 });
+    const shards = Math.max(3, Math.floor(sw / 14));
+    for (let i = 0; i < shards; i += 1) {
+      const px = sx + (i + 0.35) * (sw / shards);
+      gfx.moveTo(px - 3, floorY - 1)
+        .lineTo(px, floorY - 7)
+        .lineTo(px + 3, floorY - 1)
+        .fill(0xcffafe);
+    }
+  }
+}
+
+function drawRaceShooters(
+  gfx: Graphics,
+  state: SimState,
+  params: SimParams,
+  ppu: number,
+  toScreenX: (x: number) => number,
+  toScreenY: (y: number) => number,
+) {
+  gfx.clear();
+  const race = state.race;
+  if (!race) return;
+
+  const w = params.johnWidth * ppu;
+  for (const shooter of race.shooters) {
+    if (!shooter.alive) continue;
+    const h = shooter.height * ppu;
+    const cx = toScreenX(shooter.x);
+    const bottomY = toScreenY(shooter.y);
+    const topY = bottomY - h;
+
+    // Distinct telegraph warning line & badge by shot height
+    if (shooter.phase === 'warning') {
+      const muzzle = getRaceShooterMuzzle(shooter, params);
+      const my = toScreenY(muzzle.y);
+      const isLow = shooter.shotHeight === 'low';
+      const warnColor = isLow ? 0xf59e0b : 0xef4444;
+      const lineLen = 0.42 * ppu;
+      const startX = cx + shooter.facing * (w * 0.55);
+      for (let seg = 0; seg < 6; seg += 1) {
+        const x0 = startX + shooter.facing * (seg * (lineLen / 6));
+        const x1 = x0 + shooter.facing * (lineLen / 10);
+        gfx.moveTo(x0, my).lineTo(x1, my).stroke({ color: warnColor, width: 2.5, alpha: 0.9 });
+      }
+      // Height badge above shooter head (down arrow for low, up arrow for high)
+      const by = topY - 12;
+      if (isLow) {
+        gfx.moveTo(cx - 6, by - 5)
+          .lineTo(cx + 6, by - 5)
+          .lineTo(cx, by + 4)
+          .closePath()
+          .fill(warnColor);
+      } else {
+        gfx.moveTo(cx - 6, by + 4)
+          .lineTo(cx + 6, by + 4)
+          .lineTo(cx, by - 5)
+          .closePath()
+          .fill(warnColor);
+      }
+    }
+
+    const bodyColor =
+      shooter.hitFlashRemaining > 0
+        ? 0xffffff
+        : shooter.pose === 'crouched'
+          ? 0xd97706
+          : shooter.pose === 'mezzanine'
+            ? 0xbe123c
+            : 0x991b1b;
+    gfx.rect(cx - w * 0.5, topY + h * 0.25, w, h * 0.75).fill(bodyColor);
+    gfx.circle(cx, topY + h * 0.2, Math.max(4, w * 0.34)).fill(0xf1c27d);
+    // Weapon barrel aligned with facing & shotHeight
+    const muzzle = getRaceShooterMuzzle(shooter, params);
+    const my = toScreenY(muzzle.y);
+    gfx.rect(
+      shooter.facing > 0 ? cx : cx - w * 0.72,
+      my - 2,
+      w * 0.72,
+      4,
+    ).fill(0x111827);
+  }
 }
 
 function drawBackdrop(
@@ -697,6 +886,16 @@ function drawObstacles(
         .stroke({ color: 0x3b4a5e, width: 2 });
       // Metallic highlight sheen
       gfx.rect(sx + 3, sy + 3, sw - 6, 3).fill(0xd7efff);
+    } else if (obs.kind === 'platform') {
+      // One-way mezzanine / scaffold deck with slender metal truss legs
+      gfx.rect(sx, sy, sw, sh).fill(0x64748b);
+      gfx.rect(sx, sy, sw, Math.max(2, sh * 0.25)).fill(0xcbd5e1);
+      gfx.rect(sx, sy, sw, sh).stroke({ color: 0x1e293b, width: 1 });
+      const legBottom = toScreenY(0);
+      gfx.moveTo(sx + 4, sy + sh).lineTo(sx + 4, legBottom).stroke({ color: 0x475569, width: 2 });
+      gfx.moveTo(sx + sw - 4, sy + sh)
+        .lineTo(sx + sw - 4, legBottom)
+        .stroke({ color: 0x475569, width: 2 });
     } else if (obs.kind === 'closed_door') {
       // Closed metallic elevator door
       gfx.rect(sx, sy, sw, sh).fill(0x475569);

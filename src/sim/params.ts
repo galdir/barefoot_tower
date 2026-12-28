@@ -278,6 +278,23 @@ export const DEFAULT_SIM_PARAMS = {
   survivalCountdownStartSec: 230,
   /** Automatic transition duration for qualified John before race start (s) */
   classificationTransitionSec: 10,
+
+  /** Final race parameters (M1 section 8) */
+  raceCorridorWidth: 15,
+  raceSectorWidth: 5,
+  raceTimeLimitSec: 50,
+  raceStartX: 0.25,
+  raceLadderX: 14.72,
+  raceLadderHalfWidth: 0.09,
+  raceShooterHp: 1,
+  raceShooterActivationRange: 0.7,
+  raceShooterWarningSec: 0.7,
+  raceShooterFireIntervalSec: 1.5,
+  raceGlassMin: 6,
+  raceGlassMax: 9,
+  raceVictoryBannerSec: 10,
+  raceDefeatBannerSec: 5,
+  raceScoreboardSec: 5,
 } as const;
 
 export type SimParams = {
