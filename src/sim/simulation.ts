@@ -202,6 +202,7 @@ export function createSimulation(seed: number, options?: SimulationOptions): Sim
       activeGlassPendingBreak: false,
       bloodTrailRemaining: 0,
       bloodFootprintCooldown: 0,
+      stealthTargetId: null,
       deathX: spawnX,
       deathY: spawnY,
     },
@@ -280,6 +281,88 @@ export function getMuzzlePosition(
 }
 
 /**
+ * Returns the ID of the nearest unaware terrorist eligible for a silent back takedown,
+ * or null if John is not in position or ready.
+ */
+export function findStealthTakedownTarget(
+  state: SimState,
+  params: SimParams = DEFAULT_SIM_PARAMS,
+): string | null {
+  const { john, building, terrorists } = state;
+  if (!john.alive) return null;
+  if (!john.grounded || john.standingOnId !== 'floor') return null;
+  if (john.onStairId !== null || john.elevatorTrip !== null || john.ductTrip !== null) return null;
+  if (john.pistolCooldown > TIMER_EPS || john.burstRemaining > 0) return null;
+
+  const floor = building.floors[john.floorIndex];
+  const floorCorridor = corridorForFloor(floor);
+  const rayY = floor.baseY + params.johnHeight * 0.35;
+
+  let bestId: string | null = null;
+  let bestDist = Infinity;
+
+  for (const terr of terrorists) {
+    if (!terr.alive) continue;
+    if (terr.floorIndex !== john.floorIndex) continue;
+    if (terr.mode === 'chase' || terr.alertRemaining > TIMER_EPS) continue;
+
+    const dx = terr.x - john.x;
+    const dist = Math.abs(dx);
+    if (dist > params.stealthTakedownRange + EPS) continue;
+
+    // Back alignment: John is behind terrorist and facing toward terrorist
+    if ((john.x - terr.x) * terr.facing >= 0) continue;
+    if (dx * john.facing <= 0) continue;
+
+    // No solid obstacle between them
+    if (dist > EPS) {
+      const dir = dx > 0 ? 1 : -1;
+      const hit = raycastCorridor(john.x, rayY, dir, 0, dist, floorCorridor);
+      if (hit) continue;
+    }
+
+    if (dist < bestDist) {
+      bestDist = dist;
+      bestId = terr.id;
+    }
+  }
+
+  return bestId;
+}
+
+function executeStealthTakedown(
+  state: SimState,
+  targetId: string,
+  params: SimParams,
+): boolean {
+  const terr = state.terrorists.find((t) => t.id === targetId && t.alive);
+  if (!terr) return false;
+
+  const { john } = state;
+  john.spawnProtectionRemaining = 0;
+  john.pistolCooldown = params.stealthTakedownCooldownSec;
+  john.pistolBufferRemaining = 0;
+  john.grenadeCharging = false;
+  john.grenadeChargeElapsed = 0;
+  john.grenadeChargePower = 0;
+  john.stealthTargetId = null;
+
+  terr.alive = false;
+  terr.vx = 0;
+  terr.windingUp = false;
+  terr.burstRemaining = 0;
+  terr.burstShotTimer = 0;
+  resetJumpShot(terr, terr.y);
+  terr.respawnRemaining = params.terroristRespawnDelaySec;
+  terr.deathX = terr.x;
+  terr.deathY = terr.y;
+  dropTerroristEquipment(state, terr, params);
+  state.events.push({ type: 'stealth_takedown', targetId: terr.id, x: terr.x, y: terr.y });
+  state.events.push({ type: 'death', targetId: terr.id, x: terr.x, y: terr.y });
+  return true;
+}
+
+/**
  * Advances the simulation by one fixed step (default 1/60 s).
  * Pure with respect to DOM, rendering, and wall clock.
  */
@@ -326,6 +409,7 @@ export function stepSimulation(
     john.grenadeChargeElapsed = 0;
     john.grenadeChargePower = 0;
     john.fireWasHeld = false;
+    john.stealthTargetId = null;
     john.jumpBufferRemaining = 0;
     john.coyoteTimeRemaining = 0;
     john.jumpWasHeld = input.jump;
@@ -653,10 +737,17 @@ export function stepSimulation(
       state.corridor = corridorForFloor(building.floors[john.floorIndex]);
     }
 
-    // 5. Horizontal weapons (pistol / machine gun burst / charged grenade throw)
+    // 5. Horizontal weapons (stealth takedown / pistol / machine gun burst / charged grenade throw)
     const inBlockedTransport =
       Boolean(john.ductTrip) || (john.elevatorTrip !== null && john.elevatorTrip.phase !== 'selecting');
     const fireHeldNow = Boolean(input.fireHeld ?? input.fire);
+    john.stealthTargetId = inBlockedTransport ? null : findStealthTakedownTarget(state, params);
+    const executedStealthTakedown =
+      !inBlockedTransport &&
+      Boolean(input.fire) &&
+      john.stealthTargetId !== null &&
+      executeStealthTakedown(state, john.stealthTargetId, params);
+
     if (inBlockedTransport) {
       john.pistolBufferRemaining = 0;
       john.burstRemaining = 0;
@@ -664,7 +755,7 @@ export function stepSimulation(
       john.grenadeCharging = false;
       john.grenadeChargeElapsed = 0;
       john.grenadeChargePower = 0;
-    } else {
+    } else if (!executedStealthTakedown) {
       // Advance any active machine gun burst (rounds 2 and 3 separated by 0.1 s)
       if (john.burstRemaining > 0 && john.specialWeapon === 'machine_gun' && john.specialAmmo > 0) {
         john.burstShotTimer = decrementTimer(john.burstShotTimer, dt);
@@ -754,6 +845,9 @@ export function stepSimulation(
   // 6d. Advance unique machine gun respawn timer (15 s after exhaustion)
   stepMachineGunRespawn(state, dt, params);
 
+  // Refresh stealth takedown eligibility indicator after movement and AI updates
+  john.stealthTargetId = findStealthTakedownTarget(state, params);
+
   // 7. Smooth camera with directional lookahead (X) and 3-floor vertical centering (Y)
   const targetLookAhead =
     !john.crouching && Math.abs(moveX) > 0.01
@@ -836,6 +930,7 @@ function respawnJohn(state: SimState, params: SimParams): void {
   john.activeGlassPendingBreak = false;
   john.bloodTrailRemaining = 0;
   john.bloodFootprintCooldown = 0;
+  john.stealthTargetId = null;
   state.corridor = corridorForFloor(floor);
   john.contextualAction = getContextualAction(state, params);
   state.events.push({ type: 'respawn', targetId: 'john', x: john.x, y: john.y });

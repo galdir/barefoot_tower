@@ -45,6 +45,7 @@ export {
   clampCameraX,
   clampCameraY,
   createSimulation,
+  findStealthTakedownTarget,
   getMuzzlePosition,
   replaySimulation,
   resolveSimParams,

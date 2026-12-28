@@ -290,6 +290,7 @@ export type SimEvent =
       kind: GroundItemKind;
       durability: number;
     }
+  | { type: 'stealth_takedown'; targetId: string; x: number; y: number }
   | { type: 'death'; targetId: string; x: number; y: number }
   | { type: 'respawn'; targetId: string; x: number; y: number }
   | { type: 'noise'; source: NoiseSource; floorIndex: number; x: number }
@@ -480,6 +481,8 @@ export interface JohnState {
   bloodTrailRemaining: number;
   /** Cooldown before spawning the next blood footprint (s) */
   bloodFootprintCooldown: number;
+  /** ID of an unaware terrorist currently eligible for a silent back takedown, or null */
+  stealthTargetId: string | null;
   /** Last death position for local respawn countdown display */
   deathX: number;
   deathY: number;

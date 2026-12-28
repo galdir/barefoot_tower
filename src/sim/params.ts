@@ -143,6 +143,11 @@ export const DEFAULT_SIM_PARAMS = {
   /** Minimum cooldown between consecutive jump-shots (s) */
   terroristJumpShotCooldownSec: 1.2,
 
+  /** Max horizontal center-to-center distance for a silent back takedown (screen widths) */
+  stealthTakedownRange: 0.08,
+  /** Brief recovery cooldown after a stealth takedown before the next attack (s) */
+  stealthTakedownCooldownSec: 0.25,
+
   /** Hearing ranges on the same floor (in screen widths) */
   hearingRangePistol: 1.0,
   hearingRangeMachineGun: 1.5,

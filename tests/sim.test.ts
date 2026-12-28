@@ -344,4 +344,72 @@ describe('Primeiro corredor jogável — simulação', () => {
     expect(restoredWood).toBeDefined();
     expect(restoredWood?.hp).toBe(DEFAULT_SIM_PARAMS.crateMaxHp);
   });
+
+  it('abate furtivo não consome metralhadora nem granada, aplica cooldown de 0,25 s e cancela proteção ao nascer', () => {
+    const setupBackTakedownSim = (seed: number) => {
+      const sim = createSimulation(seed, {
+        spawnFloor: 0,
+        spawnX: 1.0,
+        terroristCount: 1,
+        obstacles: [],
+      });
+      sim.building.floors[0].glassPatches = [];
+      const target = sim.terrorists[0];
+      (target as { floorIndex: number }).floorIndex = 0;
+      target.x = 1.06;
+      target.y = 0;
+      target.facing = 1;
+      target.mode = 'patrol';
+      target.pauseRemaining = 10;
+      target.alertRemaining = 0;
+      target.specialWeapon = null;
+      target.specialAmmo = 0;
+      sim.john.x = 1.0;
+      sim.john.facing = 1;
+      sim.john.spawnProtectionRemaining = 1.5;
+      return { sim, target };
+    };
+
+    // Metralhadora preservada e bloqueio durante o cooldown de 0,25 s
+    const { sim: simMg, target: targetMg } = setupBackTakedownSim(303);
+    simMg.john.specialWeapon = 'machine_gun';
+    simMg.john.specialAmmo = 30;
+
+    stepSimulation(simMg, { moveX: 0, jump: false, fire: true }, DEFAULT_SIM_PARAMS);
+    expect(targetMg.alive).toBe(false);
+    expect(simMg.john.specialWeapon).toBe('machine_gun');
+    expect(simMg.john.specialAmmo).toBe(30);
+    expect(simMg.john.burstRemaining).toBe(0);
+    expect(simMg.john.spawnProtectionRemaining).toBe(0);
+    expect(simMg.john.pistolCooldown).toBeCloseTo(DEFAULT_SIM_PARAMS.stealthTakedownCooldownSec, 5);
+    expect(simMg.bullets).toHaveLength(0);
+
+    // Tentativa de disparo durante o cooldown (0,1 s) não consome munição nem dispara
+    for (let i = 0; i < 6; i += 1) {
+      stepSimulation(simMg, { moveX: 0, jump: false }, DEFAULT_SIM_PARAMS);
+    }
+    stepSimulation(simMg, { moveX: 0, jump: false, fire: true }, DEFAULT_SIM_PARAMS);
+    expect(simMg.john.specialAmmo).toBe(30);
+    expect(simMg.bullets).toHaveLength(0);
+
+    // Granada preservada e sem iniciar carga
+    const { sim: simGren, target: targetGren } = setupBackTakedownSim(304);
+    simGren.john.specialWeapon = 'grenade';
+    simGren.john.specialAmmo = 1;
+
+    stepSimulation(simGren, { moveX: 0, jump: false, fire: true, fireHeld: true }, DEFAULT_SIM_PARAMS);
+    expect(targetGren.alive).toBe(false);
+    expect(simGren.john.specialWeapon).toBe('grenade');
+    expect(simGren.john.specialAmmo).toBe(1);
+    expect(simGren.john.grenadeCharging).toBe(false);
+    expect(simGren.john.spawnProtectionRemaining).toBe(0);
+    expect(simGren.john.pistolCooldown).toBeCloseTo(DEFAULT_SIM_PARAMS.stealthTakedownCooldownSec, 5);
+    expect(simGren.grenades).toHaveLength(0);
+
+    // Soltar o botão no tick seguinte não arremessa a granada
+    stepSimulation(simGren, { moveX: 0, jump: false, fire: false, fireHeld: false }, DEFAULT_SIM_PARAMS);
+    expect(simGren.john.specialWeapon).toBe('grenade');
+    expect(simGren.john.specialAmmo).toBe(1);
+    expect(simGren.grenades).toHaveLength(0);
+  });
 });

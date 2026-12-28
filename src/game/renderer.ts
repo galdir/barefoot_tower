@@ -211,6 +211,15 @@ export async function createGameRenderer(
           expiresAt: simTime + 0.08,
           duration: 0.08,
         });
+      } else if (ev.type === 'stealth_takedown') {
+        sparks.push({
+          x: ev.x,
+          y: ev.y + 0.09,
+          color: 0x5ef2c8,
+          radius: 0.048,
+          expiresAt: simTime + 0.26,
+          duration: 0.26,
+        });
       } else if (ev.type === 'death') {
         sparks.push({
           x: ev.x,
@@ -1113,10 +1122,26 @@ function drawTerrorists(
     }
 
     // Local red arrow above the terrorist carrying the unique machine gun
-    if (t.specialWeapon === 'machine_gun' && t.specialAmmo > 0) {
+    const hasMachineGun = t.specialWeapon === 'machine_gun' && t.specialAmmo > 0;
+    if (hasMachineGun) {
       drawRedArrow(gfx, cx, feetY - h - (indicatorActive ? 26 : 10), state.time);
     }
+
+    // Discrete indicator above the terrorist eligible for a silent back takedown
+    if (state.john.stealthTargetId === t.id) {
+      const offsetY = (indicatorActive ? 26 : 10) + (hasMachineGun ? 18 : 0);
+      drawStealthIndicator(gfx, drawCx, headY - offsetY, state.time);
+    }
   }
+}
+
+function drawStealthIndicator(gfx: Graphics, cx: number, cy: number, time: number) {
+  const pulse = 0.78 + 0.22 * Math.sin(time * 10);
+  const s = 6.5 * pulse;
+  const pts = [cx, cy - s, cx + s, cy, cx, cy + s, cx - s, cy];
+  gfx.poly(pts).fill({ color: 0x0b1020, alpha: 0.85 });
+  gfx.poly(pts).stroke({ color: 0x5ef2c8, width: 2 });
+  gfx.circle(cx, cy, 1.8).fill(0x5ef2c8);
 }
 
 function drawAiIndicator(

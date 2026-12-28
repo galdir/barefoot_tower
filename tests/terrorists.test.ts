@@ -1453,3 +1453,118 @@ describe('Terroristas e combate contra IA — fuga tática de granada ativa', ()
     expect(behindWall.x).toBeCloseTo(wallStart, 6);
   });
 });
+
+describe('Abate furtivo pelas costas (takedown silencioso)', () => {
+  it('elimina terrorista desprevenido com colete intacto (3/3) sem emitir ruído', () => {
+    const sim = createSimulation(301, {
+      spawnFloor: 0,
+      spawnX: 1.0,
+      terroristCount: 2,
+      obstacles: [],
+    });
+    sim.building.floors[0].glassPatches = [];
+    const target = sim.terrorists[0];
+    const ally = sim.terrorists[1];
+
+    placeTerrorist(target, 0, 1.06, 1, {
+      patrolMinX: 0.5,
+      patrolMaxX: 2.0,
+      pauseRemaining: 10,
+      mode: 'patrol',
+      hp: 3,
+    });
+    target.vest = 3;
+
+    placeTerrorist(ally, 0, 1.35, 1, {
+      patrolMinX: 1.1,
+      patrolMaxX: 2.5,
+      pauseRemaining: 10,
+      mode: 'patrol',
+      hp: 3,
+    });
+
+    sim.john.x = 1.0;
+    sim.john.facing = 1;
+    sim.john.pistolCooldown = 0;
+
+    stepSimulation(sim, { moveX: 0, jump: false }, DEFAULT_SIM_PARAMS);
+    expect(sim.john.stealthTargetId).toBe(target.id);
+
+    stepSimulation(sim, { moveX: 0, jump: false, fire: true }, DEFAULT_SIM_PARAMS);
+
+    expect(target.alive).toBe(false);
+    expect(sim.bullets).toHaveLength(0);
+
+    const vestDrop = sim.events.find((e) => e.type === 'item_drop' && e.kind === 'vest');
+    expect(vestDrop).toBeDefined();
+    expect(vestDrop && vestDrop.type === 'item_drop' ? vestDrop.durability : 0).toBe(3);
+    // Vest stays intact at 3/3 (either on ground or auto-picked up by nearby John)
+    const vestOnGround = sim.groundItems.find((item) => item.kind === 'vest');
+    expect(vestOnGround ? vestOnGround.durability : sim.john.vest).toBe(3);
+
+    const eventTypes = sim.events.map((e) => e.type);
+    const takedownIdx = eventTypes.indexOf('stealth_takedown');
+    const deathIdx = eventTypes.indexOf('death');
+    expect(takedownIdx).toBeGreaterThanOrEqual(0);
+    expect(deathIdx).toBeGreaterThan(takedownIdx);
+    expect(eventTypes).not.toContain('noise');
+    expect(eventTypes).not.toContain('shot');
+
+    // Nearby ally stays unaware (no turn, no '?')
+    expect(ally.facing).toBe(1);
+    expect(ally.indicator).toBeNull();
+    expect(ally.mode).toBe('patrol');
+  });
+
+  it('não permite abate furtivo pela frente, em perseguição, em alerta ou com o John virado ao contrário', () => {
+    const sim = createSimulation(302, {
+      spawnFloor: 0,
+      spawnX: 1.0,
+      terroristCount: 1,
+      obstacles: [],
+    });
+    sim.building.floors[0].glassPatches = [];
+    const target = sim.terrorists[0];
+
+    // 1. John virado para o lado oposto
+    placeTerrorist(target, 0, 1.06, 1, { pauseRemaining: 10, mode: 'patrol' });
+    sim.john.x = 1.0;
+    sim.john.facing = -1;
+    sim.john.pistolCooldown = 0;
+    stepSimulation(sim, { moveX: 0, jump: false }, DEFAULT_SIM_PARAMS);
+    expect(sim.john.stealthTargetId).toBeNull();
+
+    // 2. Pela frente (terrorista olhando para o John)
+    placeTerrorist(target, 0, 1.06, -1, { pauseRemaining: 10, mode: 'patrol' });
+    sim.john.facing = 1;
+    stepSimulation(sim, { moveX: 0, jump: false }, DEFAULT_SIM_PARAMS);
+    expect(sim.john.stealthTargetId).toBeNull();
+
+    // 3. Terrorista em chase
+    placeTerrorist(target, 0, 1.06, 1, { pauseRemaining: 10, mode: 'chase' });
+    sim.john.facing = 1;
+    stepSimulation(sim, { moveX: 0, jump: false }, DEFAULT_SIM_PARAMS);
+    expect(sim.john.stealthTargetId).toBeNull();
+
+    // 4. Terrorista fora de chase mas dentro da janela de alerta (alertRemaining > 0)
+    placeTerrorist(target, 0, 1.06, 1, { pauseRemaining: 10, mode: 'investigate' });
+    target.alertRemaining = 1.0;
+    sim.john.facing = 1;
+    stepSimulation(sim, { moveX: 0, jump: false }, DEFAULT_SIM_PARAMS);
+    expect(sim.john.stealthTargetId).toBeNull();
+
+    // 5. Fora do alcance (> 0.08)
+    placeTerrorist(target, 0, 1.1, 1, { pauseRemaining: 10, mode: 'patrol' });
+    target.alertRemaining = 0;
+    sim.john.x = 1.0;
+    sim.john.facing = 1;
+    stepSimulation(sim, { moveX: 0, jump: false }, DEFAULT_SIM_PARAMS);
+    expect(sim.john.stealthTargetId).toBeNull();
+
+    // Acionar fire quando não elegível dispara pistola normal
+    stepSimulation(sim, { moveX: 0, jump: false, fire: true }, DEFAULT_SIM_PARAMS);
+    expect(sim.events.map((e) => e.type)).not.toContain('stealth_takedown');
+    expect(sim.bullets.length).toBe(1);
+    expect(target.alive).toBe(true);
+  });
+});
