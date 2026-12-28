@@ -1,4 +1,5 @@
 import { buildBuilding, getStairAccessXAtFloor, getStairPositionAtY } from './building.js';
+import { classifyRound } from './classification.js';
 import {
   applyBallisticOrExplosiveDamage,
   dropJohnEquipment,
@@ -157,6 +158,11 @@ export function createSimulation(seed: number, options?: SimulationOptions): Sim
     nextItemId: 1,
     nextGrenadeId: 1,
     machineGunRespawnRemaining: 0,
+    phase: 'survival',
+    classificationRemaining: 0,
+    survivalEndReason: null,
+    finalistLaunch: null,
+    cardsCollected: 0,
     john: {
       x: spawnX,
       y: spawnY,
@@ -197,6 +203,7 @@ export function createSimulation(seed: number, options?: SimulationOptions): Sim
       fireWasHeld: false,
       sneakers: Math.max(0, Math.min(params.sneakerMaxDurability, Math.floor(options?.initialSneakers ?? 0))),
       vest: Math.max(0, Math.min(params.vestMaxDurability, Math.floor(options?.initialVest ?? 0))),
+      hasCard: false,
       activeGlassId: null,
       activeGlassProtected: false,
       activeGlassPendingBreak: false,
@@ -379,6 +386,26 @@ export function stepSimulation(
 
   state.events.length = 0;
 
+  // Handle non-survival phases & hard 4:00 cutoff BEFORE any damage, pickup, or respawn
+  if (state.phase === 'classification') {
+    state.classificationRemaining = decrementTimer(state.classificationRemaining, dt);
+    if (state.classificationRemaining <= TIMER_EPS) {
+      state.classificationRemaining = 0;
+      state.phase = 'race_ready';
+      if (state.finalistLaunch) {
+        state.events.push({ type: 'race_ready', finalist: state.finalistLaunch });
+      }
+    }
+    return;
+  }
+  if (state.phase === 'race_ready' || state.phase === 'eliminated_no_card') {
+    return;
+  }
+  if (state.time >= params.survivalDurationSec - TIMER_EPS) {
+    classifyRound(state, 'time_limit', params);
+    return;
+  }
+
   // Decrement timers cleanly (with float tolerance so exact tick limits match spec)
   john.pistolCooldown = decrementTimer(john.pistolCooldown, dt);
   john.pistolBufferRemaining = decrementTimer(john.pistolBufferRemaining, dt);
@@ -423,6 +450,9 @@ export function stepSimulation(
 
     if (john.elevatorTrip) {
       transportHandled = stepElevatorTrip(state, input, dt, params);
+      if (state.phase !== 'survival') {
+        return;
+      }
     } else if (john.ductTrip) {
       transportHandled = stepDuctTrip(state, input, dt, params);
     } else if (!john.onStairId && tryPickupSpecialWeapon(state, input, params)) {
@@ -941,6 +971,7 @@ function respawnJohn(state: SimState, params: SimParams): void {
   john.fireWasHeld = false;
   john.sneakers = 0;
   john.vest = 0;
+  john.hasCard = false;
   john.activeGlassId = null;
   john.activeGlassProtected = false;
   john.activeGlassPendingBreak = false;

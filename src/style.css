@@ -125,6 +125,176 @@ body,
   background: #1d2f4d;
 }
 
+.hud-card {
+  color: var(--muted);
+  font-weight: 700;
+}
+
+.hud-card.active-card {
+  color: #e0f2fe;
+  background: #0284c7;
+  box-shadow: 0 0 10px rgba(56, 189, 248, 0.35);
+}
+
+.hud-clock.warn-60 {
+  color: #fde68a;
+  background: #3d3110;
+}
+
+.hud-clock.warn-30 {
+  color: #fdba74;
+  background: #472512;
+}
+
+.hud-clock.warn-countdown {
+  color: #fecaca;
+  background: #611a20;
+  font-weight: 800;
+}
+
+.survival-banner {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 15;
+  padding: 5px 12px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.4px;
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+.survival-banner.hidden {
+  display: none;
+}
+
+.survival-banner.warn-60 {
+  background: rgba(61, 49, 16, 0.92);
+  border: 1px solid #f5b942;
+  color: #fde68a;
+}
+
+.survival-banner.warn-30 {
+  background: rgba(71, 37, 18, 0.94);
+  border: 1px solid #fb923c;
+  color: #fed7aa;
+}
+
+.survival-banner.countdown {
+  background: rgba(127, 29, 29, 0.95);
+  border: 1px solid #f87171;
+  color: #ffffff;
+  font-size: 15px;
+  padding: 6px 16px;
+}
+
+.elevator-roof-btn {
+  background: #0284c7;
+  border-color: #38bdf8;
+  color: #ffffff;
+  font-weight: 800;
+  letter-spacing: 0.5px;
+  padding-inline: 10px;
+}
+
+.elevator-roof-btn.hidden {
+  display: none;
+}
+
+.phase-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 25;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 20px;
+  text-align: center;
+  background: rgba(7, 11, 22, 0.88);
+  backdrop-filter: blur(4px);
+}
+
+.phase-overlay.hidden {
+  display: none;
+}
+
+.phase-kicker {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 1.5px;
+  color: #38bdf8;
+}
+
+.phase-title {
+  font-size: 28px;
+  font-weight: 900;
+  letter-spacing: 0.6px;
+  color: #ffffff;
+}
+
+.phase-countdown {
+  font-size: 48px;
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+  color: var(--accent-strong);
+  line-height: 1;
+}
+
+.phase-resources {
+  padding: 6px 12px;
+  border-radius: 8px;
+  background: rgba(16, 23, 41, 0.95);
+  border: 1px solid var(--panel-border);
+  font-size: 13px;
+  color: #dbeafe;
+}
+
+.phase-desc {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+  max-width: 300px;
+}
+
+.elevator-ascent {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.elevator-ascent-shaft {
+  position: relative;
+  width: 30px;
+  height: 72px;
+  border-radius: 6px;
+  background: linear-gradient(180deg, #1d4ed8 0%, #0f172a 32%, #0f172a 100%);
+  border: 2px solid #38bdf8;
+  overflow: hidden;
+}
+
+.elevator-ascent-cab {
+  position: absolute;
+  left: 3px;
+  right: 3px;
+  bottom: 0%;
+  height: 18px;
+  border-radius: 3px;
+  background: #f5b942;
+  border: 1px solid #fff3c4;
+}
+
+.elevator-ascent-label {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.8px;
+  color: #7dd3fc;
+}
+
 .hud-badge {
   padding: 2px 7px;
   border-radius: 6px;

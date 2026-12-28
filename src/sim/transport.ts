@@ -1,4 +1,5 @@
 import { getStairAccessXAtFloor } from './building.js';
+import { classifyRound } from './classification.js';
 import { dropEquipmentItem } from './equipment.js';
 import { DEFAULT_SIM_PARAMS, type SimParams } from './params.js';
 import { TIMER_EPS, corridorForFloor, decrementTimer, emitNoise } from './terrorists.js';
@@ -327,6 +328,10 @@ export function stepElevatorTrip(
   if (trip.phase === 'selecting') {
     if (input.cancelTransport) {
       john.elevatorTrip = null;
+      return true;
+    }
+    if (input.selectRoofExtraction && john.alive && john.hasCard) {
+      classifyRound(state, 'early_extraction', params);
       return true;
     }
     if (typeof input.selectElevatorFloor === 'number' && Number.isInteger(input.selectElevatorFloor)) {

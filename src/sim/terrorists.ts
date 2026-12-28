@@ -298,6 +298,7 @@ export function createTerrorists(
       jumpShotFired: false,
       jumpShotCooldown: 0,
       vest: hasVest ? params.vestMaxDurability : 0,
+      hasCard: false,
       specialWeapon: isMachineGunCarrier ? 'machine_gun' : hasGrenade ? 'grenade' : null,
       specialAmmo: isMachineGunCarrier ? params.machineGunMaxAmmo : hasGrenade ? 1 : 0,
       burstRemaining: 0,
@@ -305,6 +306,33 @@ export function createTerrorists(
       deathX: clampedX,
       deathY: floor.baseY,
     });
+  }
+
+  // Assign up to cardCount (3) access cards on different floors, excluding the initial MG carrier
+  const eligibleByFloor = new Map<number, number[]>();
+  for (let i = 0; i < list.length; i += 1) {
+    if (i === machineGunCarrierIndex) continue;
+    const f = list[i].floorIndex;
+    let bucket = eligibleByFloor.get(f);
+    if (!bucket) {
+      bucket = [];
+      eligibleByFloor.set(f, bucket);
+    }
+    bucket.push(i);
+  }
+  const availableFloors = Array.from(eligibleByFloor.keys());
+  // Deterministic Fisher-Yates shuffle over floors
+  for (let i = availableFloors.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(randFloat(state, 0, i + 1));
+    const tmp = availableFloors[i];
+    availableFloors[i] = availableFloors[j];
+    availableFloors[j] = tmp;
+  }
+  const cardsToPlace = Math.min(params.cardCount, availableFloors.length);
+  for (let c = 0; c < cardsToPlace; c += 1) {
+    const bucket = eligibleByFloor.get(availableFloors[c])!;
+    const chosenIdx = bucket[Math.floor(randFloat(state, 0, bucket.length))];
+    list[chosenIdx].hasCard = true;
   }
 
   return list;
@@ -835,6 +863,7 @@ export function stepTerrorists(
         resetJumpShot(t, floor.baseY);
         t.jumpShotCooldown = 0;
         t.vest = randFloat(state, 0, 1) < params.vestSpawnChance ? params.vestMaxDurability : 0;
+        t.hasCard = false;
         const respawnGrenade = randFloat(state, 0, 1) < params.terroristGrenadeChance;
         t.specialWeapon = respawnGrenade ? 'grenade' : null;
         t.specialAmmo = respawnGrenade ? 1 : 0;

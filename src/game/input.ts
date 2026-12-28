@@ -11,6 +11,7 @@ export interface InputController {
   requestFire(): void;
   cancelGrenade(): void;
   selectElevatorFloor(floorIndex: number): void;
+  selectRoofExtraction(): void;
   cancelTransport(): void;
   dispose(): void;
 }
@@ -30,6 +31,7 @@ export function createInputController(): InputController {
   let pendingFire = false;
   let pendingCancelGrenade = false;
   let pendingElevatorFloor: number | null = null;
+  let pendingRoofExtraction = false;
   let pendingCancelTransport = false;
 
   const isTypingTarget = (target: EventTarget | null): boolean => {
@@ -131,6 +133,7 @@ export function createInputController(): InputController {
     pendingFire = false;
     pendingCancelGrenade = true;
     pendingElevatorFloor = null;
+    pendingRoofExtraction = false;
     pendingCancelTransport = false;
   };
 
@@ -155,10 +158,12 @@ export function createInputController(): InputController {
       const fire = pendingFire || fireHeld;
       const cancelGrenade = pendingCancelGrenade;
       const selectElevatorFloor = pendingElevatorFloor;
+      const selectRoofExtraction = pendingRoofExtraction;
       const cancelTransport = pendingCancelTransport;
       pendingFire = false;
       pendingCancelGrenade = false;
       pendingElevatorFloor = null;
+      pendingRoofExtraction = false;
       pendingCancelTransport = false;
       return {
         moveX: Math.max(-1, Math.min(1, moveX)),
@@ -168,6 +173,7 @@ export function createInputController(): InputController {
         fireHeld,
         cancelGrenade,
         selectElevatorFloor,
+        selectRoofExtraction,
         cancelTransport,
       };
     },
@@ -200,10 +206,17 @@ export function createInputController(): InputController {
     cancelGrenade,
     selectElevatorFloor(floorIndex: number) {
       pendingElevatorFloor = floorIndex;
+      pendingRoofExtraction = false;
+      pendingCancelTransport = false;
+    },
+    selectRoofExtraction() {
+      pendingElevatorFloor = null;
+      pendingRoofExtraction = true;
       pendingCancelTransport = false;
     },
     cancelTransport() {
       pendingElevatorFloor = null;
+      pendingRoofExtraction = false;
       pendingCancelTransport = true;
     },
     dispose() {

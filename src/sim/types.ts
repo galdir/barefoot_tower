@@ -73,7 +73,20 @@ export type SpecialWeaponKind = 'machine_gun' | 'grenade';
 
 export type ActiveWeaponKind = 'pistol' | SpecialWeaponKind;
 
-export type GroundItemKind = 'sneakers' | 'vest' | SpecialWeaponKind;
+export type GroundItemKind = 'sneakers' | 'vest' | 'card' | SpecialWeaponKind;
+
+export type RoundPhase = 'survival' | 'classification' | 'race_ready' | 'eliminated_no_card';
+
+export type ClassificationReason = 'time_limit' | 'early_extraction' | null;
+
+export interface FinalistLaunchState {
+  readonly hp: number;
+  readonly maxHp: number;
+  readonly specialWeapon: SpecialWeaponKind | null;
+  readonly specialAmmo: number;
+  readonly sneakers: number;
+  readonly vest: number;
+}
 
 export interface GroundItem {
   readonly id: number;
@@ -156,6 +169,8 @@ export interface TerroristState {
   jumpShotCooldown: number;
   /** Current vest durability (0..3); absorbs ballistic/explosive damage */
   vest: number;
+  /** Whether this terrorist carries one of the three access cards */
+  hasCard: boolean;
   /** Equipped special weapon, or null when only carrying the permanent pistol */
   specialWeapon: SpecialWeaponKind | null;
   /** Remaining ammo for special weapon (machine_gun: 1..30, grenade: 1, null: 0) */
@@ -336,7 +351,16 @@ export type SimEvent =
   | { type: 'elevator_opened'; floorIndex: number; x: number }
   | { type: 'duct_enter'; fromFloor: number; targetFloor: number; x: number }
   | { type: 'duct_warning'; floorIndex: number; x: number }
-  | { type: 'duct_exit'; floorIndex: number; x: number };
+  | { type: 'duct_exit'; floorIndex: number; x: number }
+  | { type: 'card_pickup'; targetId: 'john'; itemId: number; x: number; y: number }
+  | {
+      type: 'classification_started';
+      reason: 'time_limit' | 'early_extraction';
+      time: number;
+      finalist: FinalistLaunchState;
+    }
+  | { type: 'eliminated_no_card'; time: number; cause: 'no_card' | 'dead' }
+  | { type: 'race_ready'; finalist: FinalistLaunchState };
 
 export interface StairFlight {
   readonly fromFloor: number;
@@ -480,6 +504,8 @@ export interface JohnState {
   sneakers: number;
   /** Equipped vest durability (0..3 ballistic/explosive damage points) */
   vest: number;
+  /** Whether John is currently carrying an access card (max 1) */
+  hasCard: boolean;
   /** Glass patch ID John is currently in continuous contact with, or null */
   activeGlassId: string | null;
   /** Whether the current continuous glass crossing is protected by sneakers */
@@ -521,6 +547,8 @@ export interface PlayerInput {
   cancelGrenade?: boolean;
   /** 0-based destination floor selected from the elevator UI */
   selectElevatorFloor?: number | null;
+  /** True when explicitly choosing the TELHADO early-extraction option (SP only, requires card) */
+  selectRoofExtraction?: boolean;
   /** True when explicitly closing/cancelling the elevator selector */
   cancelTransport?: boolean;
 }
@@ -543,6 +571,16 @@ export interface SimState {
   nextGrenadeId: number;
   /** Remaining delay before an exhausted machine gun respawns on an eligible terrorist (0 when active/on ground) */
   machineGunRespawnRemaining: number;
+  /** Current round phase */
+  phase: RoundPhase;
+  /** Remaining countdown during the 10 s classification transition (s) */
+  classificationRemaining: number;
+  /** Why survival ended (time limit or early extraction) */
+  survivalEndReason: ClassificationReason;
+  /** Prepared launch state exposed to ticket 10 (race) once John qualifies */
+  finalistLaunch: FinalistLaunchState | null;
+  /** Number of times John collected a card in the current round */
+  cardsCollected: number;
   john: JohnState;
   terrorists: TerroristState[];
   camera: CameraState;

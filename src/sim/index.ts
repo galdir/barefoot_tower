@@ -16,6 +16,11 @@ export {
   getStairPositionAtY,
 } from './building.js';
 export {
+  advanceSurvivalTime,
+  classifyRound,
+  countCardsInWorld,
+} from './classification.js';
+export {
   buildDefaultCorridorObstacles,
 } from './corridor.js';
 export {
@@ -95,6 +100,7 @@ export {
   type BuildingState,
   type BulletState,
   type CameraState,
+  type ClassificationReason,
   type ContextualAction,
   type CorridorState,
   type DuctAccess,
@@ -104,6 +110,7 @@ export {
   type ElevatorTripPhase,
   type ElevatorTripState,
   type Facing,
+  type FinalistLaunchState,
   type FloorState,
   type GlassPatch,
   type GrenadeState,
@@ -117,6 +124,7 @@ export {
   type ObstacleMaterial,
   type PlayerInput,
   type RayHit,
+  type RoundPhase,
   type SimEvent,
   type SimState,
   type ShotHeight,

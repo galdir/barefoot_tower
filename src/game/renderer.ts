@@ -952,10 +952,11 @@ function drawJohn(
     });
   }
 
-  // Local red arrow over John when carrying the unique machine gun
-  if (john.specialWeapon === 'machine_gun' && john.specialAmmo > 0) {
+  // Local red arrow (machine gun) and blue arrow (access card) over John when carried
+  const hasJohnMg = john.specialWeapon === 'machine_gun' && john.specialAmmo > 0;
+  if (hasJohnMg || john.hasCard) {
     const arrowY = john.contextualAction ? headY - 34 : headY - 12;
-    drawRedArrow(gfx, cx, arrowY, state.time);
+    drawCarrierArrows(gfx, cx, arrowY, state.time, hasJohnMg, john.hasCard);
   }
 
   // Contextual upward action icon badge above John (weapon / elevator / duct / stair)
@@ -1153,15 +1154,17 @@ function drawTerrorists(
       drawAiIndicator(gfx, drawCx, indY, t.indicator!, indAlpha);
     }
 
-    // Local red arrow above the terrorist carrying the unique machine gun
+    // Local red arrow (machine gun) and blue arrow (access card) above carrier in frame only
     const hasMachineGun = t.specialWeapon === 'machine_gun' && t.specialAmmo > 0;
-    if (hasMachineGun) {
-      drawRedArrow(gfx, cx, feetY - h - (indicatorActive ? 26 : 10), state.time);
+    const hasCard = t.hasCard;
+    if (hasMachineGun || hasCard) {
+      const arrowY = feetY - h - (indicatorActive ? 26 : 10);
+      drawCarrierArrows(gfx, cx, arrowY, state.time, hasMachineGun, hasCard);
     }
 
     // Discrete indicator above the terrorist eligible for a silent back takedown
     if (state.john.stealthTargetId === t.id) {
-      const offsetY = (indicatorActive ? 26 : 10) + (hasMachineGun ? 18 : 0);
+      const offsetY = (indicatorActive ? 26 : 10) + (hasMachineGun || hasCard ? 18 : 0);
       drawStealthIndicator(gfx, drawCx, headY - offsetY, state.time);
     }
   }
@@ -1201,15 +1204,38 @@ function drawAiIndicator(
   }
 }
 
-function drawRedArrow(gfx: Graphics, cx: number, tipY: number, time: number) {
-  const bob = Math.sin(time * 7) * 3;
+function drawCarrierArrow(
+  gfx: Graphics,
+  cx: number,
+  tipY: number,
+  time: number,
+  color: number,
+  phaseOffset: number = 0,
+) {
+  const bob = Math.sin(time * 7 + phaseOffset) * 3;
   const y = tipY + bob;
-  gfx
-    .poly([cx, y, cx - 6, y - 10, cx + 6, y - 10])
-    .fill(0xff3b4e);
+  gfx.poly([cx, y, cx - 6, y - 10, cx + 6, y - 10]).fill(color);
   gfx
     .poly([cx, y, cx - 6, y - 10, cx + 6, y - 10])
     .stroke({ color: 0x0b1020, width: 1.5 });
+}
+
+function drawCarrierArrows(
+  gfx: Graphics,
+  cx: number,
+  tipY: number,
+  time: number,
+  hasMachineGun: boolean,
+  hasCard: boolean,
+) {
+  if (hasMachineGun && hasCard) {
+    drawCarrierArrow(gfx, cx - 8, tipY, time, 0xff3b4e, 0);
+    drawCarrierArrow(gfx, cx + 8, tipY, time, 0x38bdf8, 1.2);
+  } else if (hasMachineGun) {
+    drawCarrierArrow(gfx, cx, tipY, time, 0xff3b4e, 0);
+  } else if (hasCard) {
+    drawCarrierArrow(gfx, cx, tipY, time, 0x38bdf8, 1.2);
+  }
 }
 
 function drawGrenadesAndPreview(
@@ -1340,6 +1366,16 @@ function drawGroundItems(
         color: 0xb7d3ff,
         width: 1.5,
       });
+    } else if (item.kind === 'card') {
+      // Access card (never expires on ground) + local blue arrow
+      gfx.roundRect(cx - size * 0.72, fy - size * 0.52, size * 1.44, size * 0.92, 3).fill(0x0284c7);
+      gfx.roundRect(cx - size * 0.72, fy - size * 0.52, size * 1.44, size * 0.92, 3).stroke({
+        color: 0xe0f2fe,
+        width: 1.5,
+      });
+      gfx.rect(cx - size * 0.72, fy - size * 0.24, size * 1.44, size * 0.22).fill(0x0c4a6e);
+      gfx.rect(cx - size * 0.48, fy + size * 0.08, size * 0.36, size * 0.2).fill(0xfacc15);
+      drawCarrierArrow(gfx, cx, fy - size * 0.95, state.time, 0x38bdf8, 1.2);
     } else if (item.kind === 'machine_gun') {
       // Unique machine gun silhouette (never expires on ground) + local red arrow
       gfx.roundRect(cx - size * 0.95, fy - size * 0.55, size * 1.9, size * 0.5, 2).fill(0x3a4252);
@@ -1348,7 +1384,7 @@ function drawGroundItems(
         width: 1.5,
       });
       gfx.rect(cx - size * 0.1, fy - size * 0.1, size * 0.3, size * 0.45).fill(0x232936);
-      drawRedArrow(gfx, cx, fy - size * 0.95, state.time);
+      drawCarrierArrow(gfx, cx, fy - size * 0.95, state.time, 0xff3b4e, 0);
     } else {
       // Combat grenade
       const gr = size * 0.48;

@@ -264,6 +264,20 @@ export const DEFAULT_SIM_PARAMS = {
   terroristGrenadeMinRange: 0.16,
   /** Maximum distance for a terrorist to throw a grenade */
   terroristGrenadeMaxRange: 0.75,
+
+  /** Cards & classification parameters (M1 sections 1, 7 & HUD) */
+  /** Total access cards circulating in survival */
+  cardCount: 3,
+  /** Maximum duration of the survival phase (4:00 = 240 s) */
+  survivalDurationSec: 240,
+  /** Time elapsed when the 1-minute warning appears (3:00 = 180 s) */
+  survivalWarn60Sec: 180,
+  /** Time elapsed when the 30-second warning appears (3:30 = 210 s) */
+  survivalWarn30Sec: 210,
+  /** Time elapsed when the prominent countdown starts (3:50 = 230 s) */
+  survivalCountdownStartSec: 230,
+  /** Automatic transition duration for qualified John before race start (s) */
+  classificationTransitionSec: 10,
 } as const;
 
 export type SimParams = {

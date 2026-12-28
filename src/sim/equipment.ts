@@ -340,7 +340,7 @@ export function dropEquipmentItem(
           ? params.machineGunMaxAmmo
           : 1;
   const lifetimeRemaining =
-    kind === 'machine_gun' ? Infinity : params.equipmentLifetimeSec;
+    kind === 'machine_gun' || kind === 'card' ? Infinity : params.equipmentLifetimeSec;
   const item: GroundItem = {
     id: state.nextItemId++,
     kind,
@@ -376,6 +376,10 @@ export function dropTerroristEquipment(
   if (terr.vest > 0) {
     dropEquipmentItem(state, 'vest', terr.floorIndex, terr.deathX - 0.03, terr.vest, params);
     terr.vest = 0;
+  }
+  if (terr.hasCard) {
+    dropEquipmentItem(state, 'card', terr.floorIndex, terr.deathX + 0.015, 1, params);
+    terr.hasCard = false;
   }
   if (terr.specialWeapon === 'machine_gun' && terr.specialAmmo > 0) {
     dropEquipmentItem(
@@ -429,6 +433,9 @@ export function dropJohnEquipment(
   if (john.vest > 0) {
     dropEquipmentItem(state, 'vest', john.floorIndex, john.deathX + 0.03, john.vest, params);
   }
+  if (john.hasCard) {
+    dropEquipmentItem(state, 'card', john.floorIndex, john.deathX - 0.015, 1, params);
+  }
   if (john.specialWeapon === 'machine_gun' && john.specialAmmo > 0) {
     dropEquipmentItem(state, 'machine_gun', john.floorIndex, john.deathX, john.specialAmmo, params);
   } else if (john.specialWeapon === 'grenade' && john.specialAmmo > 0) {
@@ -436,6 +443,7 @@ export function dropJohnEquipment(
   }
   john.sneakers = 0;
   john.vest = 0;
+  john.hasCard = false;
   john.specialWeapon = null;
   john.specialAmmo = 0;
   john.burstRemaining = 0;
@@ -846,6 +854,20 @@ export function stepGroundItems(
           john.vest = item.durability;
           john.spawnProtectionRemaining = 0;
           pickedUp = true;
+        }
+      } else if (item.kind === 'card') {
+        if (!john.hasCard) {
+          john.hasCard = true;
+          john.spawnProtectionRemaining = 0;
+          state.cardsCollected += 1;
+          pickedUp = true;
+          state.events.push({
+            type: 'card_pickup',
+            targetId: 'john',
+            itemId: item.id,
+            x: item.x,
+            y: item.y,
+          });
         }
       }
     }

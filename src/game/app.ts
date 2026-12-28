@@ -1,5 +1,6 @@
 import {
   DEFAULT_SIM_PARAMS,
+  advanceSurvivalTime,
   createFixedClock,
   createSimulation,
   resetClockBaseline,
@@ -60,13 +61,14 @@ export async function mountGame(root: HTMLElement): Promise<void> {
             <span class="hud-badge hud-floor" id="hud-floor" aria-label="Andar atual">Andar 1/5</span>
             <span class="hud-badge hud-equip" id="hud-sneakers" aria-label="Durabilidade do tênis">Tênis 0</span>
             <span class="hud-badge hud-equip" id="hud-vest" aria-label="Durabilidade do colete">Colete 0</span>
+            <span class="hud-badge hud-card" id="hud-card" aria-label="Cartão de acesso">Sem cartão</span>
             <span class="hud-badge hud-ammo" id="hud-ammo" aria-label="Munição da pistola">Pistola ∞</span>
-            <span class="hud-badge" id="hud-time">0.0s</span>
+            <span class="hud-badge hud-clock" id="hud-time">0:00</span>
           </div>
           <div class="hud-actions">
             ${
               import.meta.env.DEV
-                ? '<select class="icon-btn" id="dev-floor-select" aria-label="Andar inicial (dev)" title="Escolher andar de nascimento (apenas dev)"><option value="0">A1</option><option value="1">A2</option><option value="2">A3</option><option value="3">A4</option><option value="4">A5</option></select><select class="icon-btn" id="dev-equip-select" aria-label="Equipamento inicial (dev)" title="Escolher equipamento (apenas dev)"><option value="0-0">Descalço</option><option value="3-0">Tênis 3</option><option value="0-3">Colete 3</option><option value="3-3">Tênis+Colete</option></select><button type="button" class="icon-btn" id="dev-debug-btn" title="Alternar FPS e colisões (F3)">Debug</button>'
+                ? '<select class="icon-btn" id="dev-floor-select" aria-label="Andar inicial (dev)" title="Escolher andar de nascimento (apenas dev)"><option value="0">A1</option><option value="1">A2</option><option value="2">A3</option><option value="3">A4</option><option value="4">A5</option></select><select class="icon-btn" id="dev-equip-select" aria-label="Equipamento inicial (dev)" title="Escolher equipamento (apenas dev)"><option value="0-0">Descalço</option><option value="3-0">Tênis 3</option><option value="0-3">Colete 3</option><option value="3-3">Tênis+Colete</option></select><button type="button" class="icon-btn" id="dev-time-plus30" title="Avançar 30 s (apenas dev)">+30s</button><button type="button" class="icon-btn" id="dev-time-warn" title="Ir para 3:48 (apenas dev)">3:48</button><button type="button" class="icon-btn" id="dev-debug-btn" title="Alternar FPS e colisões (F3)">Debug</button>'
                 : ''
             }
             ${
@@ -78,14 +80,41 @@ export async function mountGame(root: HTMLElement): Promise<void> {
         </header>
 
         <div class="viewport-frame" id="viewport-frame">
+          <div class="survival-banner hidden" id="survival-banner" role="status" aria-live="polite"></div>
           <div class="elevator-selector hidden" id="elevator-selector" role="dialog" aria-label="Escolher andar do elevador">
             <span class="elevator-selector-title">Andar</span>
+            <button type="button" class="elevator-floor-btn elevator-roof-btn hidden" id="elevator-roof-btn">TELHADO</button>
             <button type="button" class="elevator-floor-btn" data-floor="4">5</button>
             <button type="button" class="elevator-floor-btn" data-floor="3">4</button>
             <button type="button" class="elevator-floor-btn" data-floor="2">3</button>
             <button type="button" class="elevator-floor-btn" data-floor="1">2</button>
             <button type="button" class="elevator-floor-btn" data-floor="0">1</button>
             <button type="button" class="elevator-floor-btn elevator-cancel-btn" id="elevator-cancel-btn" aria-label="Cancelar">×</button>
+          </div>
+          <div class="phase-overlay hidden" id="classification-overlay" role="status" aria-live="assertive">
+            <div class="phase-kicker">ELEVADOR PARA O TELHADO</div>
+            <div class="elevator-ascent" aria-hidden="true">
+              <div class="elevator-ascent-shaft">
+                <div class="elevator-ascent-cab" id="elevator-ascent-cab"></div>
+              </div>
+              <span class="elevator-ascent-label">TELHADO</span>
+            </div>
+            <div class="phase-title">SALVE OS REFÉNS!</div>
+            <div class="phase-countdown" id="classification-countdown">10</div>
+            <div class="phase-resources" id="classification-resources"></div>
+          </div>
+          <div class="phase-overlay hidden" id="eliminated-overlay" role="alertdialog" aria-label="Rodada encerrada">
+            <div class="phase-kicker">4:00 — CLASSIFICAÇÃO ENCERRADA</div>
+            <div class="phase-title" id="eliminated-title">SEM CARTÃO</div>
+            <p class="phase-desc" id="eliminated-desc">Você não possuía um cartão de acesso às 4:00.</p>
+            <button type="button" class="play-btn" id="retry-round-btn">Tentar novamente</button>
+          </div>
+          <div class="phase-overlay hidden" id="race-ready-overlay" role="status" aria-live="polite">
+            <div class="phase-kicker">CORRIDA FINAL</div>
+            <div class="phase-title">LARGADA LIBERADA!</div>
+            <p class="phase-desc">Estado de largada pronto para o corredor final.</p>
+            <div class="phase-resources" id="race-ready-resources"></div>
+            <button type="button" class="play-btn" id="race-restart-btn">Nova tentativa</button>
           </div>
         </div>
 
@@ -117,14 +146,28 @@ export async function mountGame(root: HTMLElement): Promise<void> {
   const hudFloor = mustGet<HTMLElement>(root, '#hud-floor');
   const hudSneakers = mustGet<HTMLElement>(root, '#hud-sneakers');
   const hudVest = mustGet<HTMLElement>(root, '#hud-vest');
+  const hudCard = mustGet<HTMLElement>(root, '#hud-card');
   const hudAmmo = mustGet<HTMLElement>(root, '#hud-ammo');
   const hudTime = mustGet<HTMLElement>(root, '#hud-time');
   const viewportFrame = mustGet<HTMLElement>(root, '#viewport-frame');
+  const survivalBanner = mustGet<HTMLElement>(root, '#survival-banner');
   const elevatorSelector = mustGet<HTMLElement>(root, '#elevator-selector');
+  const elevatorRoofBtn = mustGet<HTMLButtonElement>(root, '#elevator-roof-btn');
   const elevatorCancelBtn = mustGet<HTMLButtonElement>(root, '#elevator-cancel-btn');
   const elevatorFloorBtns = Array.from(
     root.querySelectorAll<HTMLButtonElement>('.elevator-floor-btn[data-floor]'),
   );
+  const classificationOverlay = mustGet<HTMLElement>(root, '#classification-overlay');
+  const elevatorAscentCab = mustGet<HTMLElement>(root, '#elevator-ascent-cab');
+  const classificationCountdown = mustGet<HTMLElement>(root, '#classification-countdown');
+  const classificationResources = mustGet<HTMLElement>(root, '#classification-resources');
+  const eliminatedOverlay = mustGet<HTMLElement>(root, '#eliminated-overlay');
+  const eliminatedTitle = mustGet<HTMLElement>(root, '#eliminated-title');
+  const eliminatedDesc = mustGet<HTMLElement>(root, '#eliminated-desc');
+  const retryRoundBtn = mustGet<HTMLButtonElement>(root, '#retry-round-btn');
+  const raceReadyOverlay = mustGet<HTMLElement>(root, '#race-ready-overlay');
+  const raceReadyResources = mustGet<HTMLElement>(root, '#race-ready-resources');
+  const raceRestartBtn = mustGet<HTMLButtonElement>(root, '#race-restart-btn');
   const controlsBar = mustGet<HTMLElement>(root, '#controls-bar');
   const joystickZone = mustGet<HTMLElement>(root, '#joystick-zone');
   const joystickThumb = mustGet<HTMLElement>(root, '#joystick-thumb');
@@ -138,6 +181,12 @@ export async function mountGame(root: HTMLElement): Promise<void> {
     : null;
   const devEquipSelect = import.meta.env.DEV
     ? root.querySelector<HTMLSelectElement>('#dev-equip-select')
+    : null;
+  const devTimePlus30 = import.meta.env.DEV
+    ? root.querySelector<HTMLButtonElement>('#dev-time-plus30')
+    : null;
+  const devTimeWarn = import.meta.env.DEV
+    ? root.querySelector<HTMLButtonElement>('#dev-time-warn')
     : null;
 
   const input = createInputController();
@@ -406,6 +455,15 @@ export async function mountGame(root: HTMLElement): Promise<void> {
     };
     devFloorSelect?.addEventListener('change', restartFromDev);
     devEquipSelect?.addEventListener('change', restartFromDev);
+    devTimePlus30?.addEventListener('click', () => {
+      advanceSurvivalTime(sim, 30, DEFAULT_SIM_PARAMS);
+    });
+    devTimeWarn?.addEventListener('click', () => {
+      const warnTarget = DEFAULT_SIM_PARAMS.survivalCountdownStartSec - 2;
+      if (sim.phase === 'survival' && sim.time < warnTarget) {
+        advanceSurvivalTime(sim, warnTarget - sim.time, DEFAULT_SIM_PARAMS);
+      }
+    });
     window.addEventListener('keydown', (e) => {
       if (e.code === 'F3') {
         e.preventDefault();
@@ -413,6 +471,22 @@ export async function mountGame(root: HTMLElement): Promise<void> {
       }
     });
   }
+
+  const restartRound = () => {
+    sim = createSimulation(DEFAULT_SEED);
+    input.neutralize();
+    resetClockBaseline(clock, null);
+  };
+  retryRoundBtn.addEventListener('click', restartRound);
+  raceRestartBtn.addEventListener('click', restartRound);
+
+  elevatorRoofBtn.addEventListener('pointerdown', (e) => {
+    e.stopPropagation();
+  });
+  elevatorRoofBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    input.selectRoofExtraction();
+  });
 
   for (const btn of elevatorFloorBtns) {
     btn.addEventListener('pointerdown', (e) => {
@@ -470,6 +544,8 @@ export async function mountGame(root: HTMLElement): Promise<void> {
     hudSneakers.classList.toggle('active-sneakers', sim.john.sneakers > 0);
     hudVest.textContent = `Colete ${sim.john.vest}`;
     hudVest.classList.toggle('active-vest', sim.john.vest > 0);
+    hudCard.textContent = sim.john.hasCard ? 'Cartão' : 'Sem cartão';
+    hudCard.classList.toggle('active-card', sim.john.hasCard);
     if (sim.john.specialWeapon === 'machine_gun' && sim.john.specialAmmo > 0) {
       hudAmmo.textContent = `Metralhadora ${sim.john.specialAmmo}`;
       hudAmmo.dataset.weapon = 'machine_gun';
@@ -480,15 +556,88 @@ export async function mountGame(root: HTMLElement): Promise<void> {
       hudAmmo.textContent = 'Pistola ∞';
       hudAmmo.dataset.weapon = 'pistol';
     }
-    hudTime.textContent = `${sim.time.toFixed(1)}s`;
 
-    const selectingFloor = sim.john.elevatorTrip?.phase === 'selecting';
+    const totalSec = Math.floor(Math.min(sim.time, DEFAULT_SIM_PARAMS.survivalDurationSec));
+    const mins = Math.floor(totalSec / 60);
+    const secs = totalSec % 60;
+    hudTime.textContent = `${mins}:${String(secs).padStart(2, '0')}`;
+    const isWarn60 =
+      sim.phase === 'survival' &&
+      sim.time >= DEFAULT_SIM_PARAMS.survivalWarn60Sec &&
+      sim.time < DEFAULT_SIM_PARAMS.survivalWarn30Sec;
+    const isWarn30 =
+      sim.phase === 'survival' &&
+      sim.time >= DEFAULT_SIM_PARAMS.survivalWarn30Sec &&
+      sim.time < DEFAULT_SIM_PARAMS.survivalCountdownStartSec;
+    const isCountdown =
+      sim.phase === 'survival' && sim.time >= DEFAULT_SIM_PARAMS.survivalCountdownStartSec;
+    hudTime.classList.toggle('warn-60', isWarn60);
+    hudTime.classList.toggle('warn-30', isWarn30);
+    hudTime.classList.toggle('warn-countdown', isCountdown);
+
+    if (isCountdown) {
+      const rem = Math.max(0, Math.ceil(DEFAULT_SIM_PARAMS.survivalDurationSec - sim.time));
+      survivalBanner.textContent = `CLASSIFICAÇÃO EM ${rem}`;
+      survivalBanner.className = 'survival-banner countdown';
+    } else if (isWarn30) {
+      survivalBanner.textContent = '30 s para a classificação!';
+      survivalBanner.className = 'survival-banner warn-30';
+    } else if (isWarn60) {
+      survivalBanner.textContent = '1 min para a classificação!';
+      survivalBanner.className = 'survival-banner warn-60';
+    } else {
+      survivalBanner.className = 'survival-banner hidden';
+    }
+
+    const selectingFloor = sim.phase === 'survival' && sim.john.elevatorTrip?.phase === 'selecting';
     elevatorSelector.classList.toggle('hidden', !selectingFloor);
     if (selectingFloor) {
+      elevatorRoofBtn.classList.toggle('hidden', !sim.john.hasCard);
       for (const btn of elevatorFloorBtns) {
         const idx = Number.parseInt(btn.dataset.floor ?? '', 10);
         btn.classList.toggle('current', idx === sim.john.floorIndex);
       }
+    }
+
+    const formatResources = (f: NonNullable<SimState['finalistLaunch']>) => {
+      const weaponLabel =
+        f.specialWeapon === 'machine_gun'
+          ? `Metralhadora (${f.specialAmmo})`
+          : f.specialWeapon === 'grenade'
+            ? `Granada (${f.specialAmmo})`
+            : 'Pistola ∞';
+      return `Vida ${f.hp}/${f.maxHp} • ${weaponLabel} • Tênis ${f.sneakers} • Colete ${f.vest}`;
+    };
+
+    const inClassification = sim.phase === 'classification';
+    classificationOverlay.classList.toggle('hidden', !inClassification);
+    if (inClassification && sim.finalistLaunch) {
+      const progress = Math.max(
+        0,
+        Math.min(
+          1,
+          1 - sim.classificationRemaining / DEFAULT_SIM_PARAMS.classificationTransitionSec,
+        ),
+      );
+      elevatorAscentCab.style.bottom = `${Math.round(progress * 74)}%`;
+      classificationCountdown.textContent = String(Math.max(0, Math.ceil(sim.classificationRemaining)));
+      classificationResources.textContent = formatResources(sim.finalistLaunch);
+    }
+
+    const isEliminated = sim.phase === 'eliminated_no_card';
+    eliminatedOverlay.classList.toggle('hidden', !isEliminated);
+    if (isEliminated) {
+      const diedAtCutoff = !sim.john.alive;
+      eliminatedTitle.textContent = diedAtCutoff ? 'ELIMINADO ÀS 4:00' : 'SEM CARTÃO';
+      eliminatedDesc.textContent = diedAtCutoff
+        ? 'O John estava eliminado/em renascimento no corte das 4:00.'
+        : 'Você não possuía um cartão de acesso às 4:00.';
+    }
+
+    const isRaceReady = sim.phase === 'race_ready';
+    raceReadyOverlay.classList.toggle('hidden', !isRaceReady);
+    if (isRaceReady && sim.finalistLaunch) {
+      raceReadyResources.textContent = formatResources(sim.finalistLaunch);
     }
 
     rafId = window.requestAnimationFrame(tickFrame);
